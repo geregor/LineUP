@@ -1,0 +1,240 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TaskStatus {
+  pending
+  scheduled
+  in_progress
+  done
+  cancelled
+}
+
+enum TimeBlockType {
+  sleep
+  work
+  study
+  meeting
+  personal
+  sport
+  other
+}
+
+enum EntryType {
+  task
+  time_block
+  buffer
+  break
+}
+
+enum EntryStatus {
+  planned
+  moved
+  done
+  skipped
+}
+
+enum EntrySource {
+  manual
+  system
+  recommendation
+}
+
+enum PeriodType {
+  day
+  week
+}
+
+enum RecommendationType {
+  move_task
+  split_task
+  add_buffer
+  reduce_load
+  reschedule_day
+}
+
+enum NotificationChannel {
+  in_app
+  push
+  email
+}
+
+enum NotificationType {
+  deadline_reminder
+  overload_warning
+  schedule_changed
+  recommendation_ready
+}
+
+enum NotificationStatus {
+  queued
+  sent
+  failed
+  cancelled
+}
+
+model User {
+  id                   String   @id @default(uuid()) @db.Uuid
+  email                String   @unique @db.VarChar(255)
+  passwordHash         String   @map("password_hash") @db.VarChar(255)
+  name                 String   @db.VarChar(120)
+  timezone             String   @default("Europe/Moscow") @db.VarChar(64)
+  notificationsEnabled Boolean @default(true) @map("notifications_enabled")
+  preferredDayStart    DateTime? @map("preferred_day_start") @db.Time(0)
+  preferredDayEnd      DateTime? @map("preferred_day_end") @db.Time(0)
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  tasks           Task[]
+  timeBlocks      TimeBlock[]
+  scheduleEntries ScheduleEntry[]
+  loadMetrics     LoadMetric[]
+  recommendations Recommendation[]
+  notifications   NotificationLog[]
+
+  @@map("users")
+}
+
+model Task {
+  id             String     @id @default(uuid()) @db.Uuid
+  userId         String     @map("user_id") @db.Uuid
+  title          String     @db.VarChar(200)
+  description    String?    @db.Text
+  deadline    DateTime?
+  durationMin    Int        @map("duration_min")
+  priority       Int        @default(3) @db.SmallInt
+  complexity     Int        @default(3) @db.SmallInt
+  status         TaskStatus @default(pending)
+  isSplitAllowed Boolean    @default(false) @map("is_split_allowed")
+  scheduledMinutes Int      @default(0) @map("scheduled_minutes")
+  completedAt    DateTime?  @map("completed_at")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduleEntries ScheduleEntry[]
+  recommendations Recommendation[]
+  notifications   NotificationLog[] @relation("NotificationTask")
+
+  @@index([userId, status])
+  @@index([deadline])
+  @@map("tasks")
+}
+
+model TimeBlock {
+  id          String        @id @default(uuid()) @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  title       String        @db.VarChar(200)
+  description String?       @db.Text
+  isActive    Boolean       @default(true) @map("is_active")
+  type        TimeBlockType
+  startTime   DateTime      @map("start_time")
+  endTime     DateTime      @map("end_time")
+  repeatRule  String?       @map("repeat_rule") @db.VarChar(128)
+  isFixed     Boolean       @default(true) @map("is_fixed")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduleEntries ScheduleEntry[]
+
+  @@index([userId, startTime, endTime])
+  @@map("time_blocks")
+}
+
+model ScheduleEntry {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  taskId      String?   @map("task_id") @db.Uuid
+  timeBlockId String?   @map("time_block_id") @db.Uuid
+  entryType   EntryType @map("entry_type")
+  startTime   DateTime  @map("start_time")
+  endTime     DateTime  @map("end_time")
+  status      EntryStatus @default(planned)
+  source      EntrySource @default(system)
+  isLocked    Boolean   @default(false) @map("is_locked")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task      Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  timeBlock TimeBlock? @relation(fields: [timeBlockId], references: [id], onDelete: SetNull)
+
+  @@index([userId, startTime, endTime])
+  @@index([taskId])
+  @@index([timeBlockId])
+  @@map("schedule_entries")
+}
+
+model LoadMetric {
+  id           String     @id @default(uuid()) @db.Uuid
+  userId       String     @map("user_id") @db.Uuid
+  periodType   PeriodType @map("period_type")
+  periodStart  DateTime   @map("period_start") @db.Date
+  periodEnd    DateTime   @map("period_end") @db.Date
+  totalMinutes Int        @map("total_minutes")
+  busyMinutes  Int        @map("busy_minutes")
+  freeMinutes  Int        @map("free_minutes")
+  taskMinutes  Int        @map("task_minutes")
+  fixedMinutes Int        @map("fixed_minutes")
+  loadIndex    Decimal    @map("load_index") @db.Decimal(5, 2)
+  overloadRisk Decimal    @map("overload_risk") @db.Decimal(5, 2)
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, periodType, periodStart])
+  @@map("load_metrics")
+}
+
+model Recommendation {
+  id          String             @id @default(uuid()) @db.Uuid
+  userId      String             @map("user_id") @db.Uuid
+  taskId      String?            @map("task_id") @db.Uuid
+  type        RecommendationType
+  title       String             @db.VarChar(200)
+  description String             @db.Text
+  reason      String?            @db.Text
+  priority    Int                @default(3) @db.SmallInt
+  isApplied   Boolean            @default(false) @map("is_applied")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  appliedAt   DateTime?          @map("applied_at")
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task Task? @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  notifications NotificationLog[] @relation("NotificationRecommendation")
+
+  @@index([userId, isApplied, createdAt])
+  @@map("recommendations")
+}
+
+model NotificationLog {
+  id          String             @id @default(uuid()) @db.Uuid
+  userId      String             @map("user_id") @db.Uuid
+  relatedTaskId String?          @map("related_task_id") @db.Uuid
+  relatedRecommendationId String? @map("related_recommendation_id") @db.Uuid
+  channel     NotificationChannel
+  type        NotificationType
+  title       String             @db.VarChar(200)
+  message     String             @db.Text
+  status      NotificationStatus @default(queued)
+  scheduledAt DateTime?          @map("scheduled_at")
+  errorMessage String?           @map("error_message") @db.Text
+  readAt      DateTime?          @map("read_at")
+  sentAt      DateTime?          @map("sent_at")
+  createdAt   DateTime           @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  relatedTask Task? @relation("NotificationTask", fields: [relatedTaskId], references: [id], onDelete: SetNull)
+  relatedRecommendation Recommendation? @relation("NotificationRecommendation", fields: [relatedRecommendationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status, createdAt])
+  @@index([relatedTaskId])
+  @@index([relatedRecommendationId])
+  @@map("notification_logs")
+}

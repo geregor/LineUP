@@ -1,0 +1,75 @@
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
+import { Response } from 'express';
+import { ApiError } from './errors';
+
+@Catch()
+export class HttpExceptionFilter implements ExceptionFilter {
+  catch(exception: unknown, host: ArgumentsHost) {
+    const ctx = host.switchToHttp();
+    const res = ctx.getResponse<Response>();
+
+    if (exception instanceof ApiError) {
+      const status = mapApiErrorToStatus(exception.code);
+      return res.status(status).json({
+        error: {
+          code: exception.code,
+          message: exception.message,
+          details: exception.details ?? [],
+        },
+      });
+    }
+
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      const response = exception.getResponse() as any;
+      const message =
+        typeof response?.message === 'string'
+          ? response.message
+          : Array.isArray(response?.message)
+            ? 'Invalid request body'
+            : exception.message;
+
+      const details = Array.isArray(response?.message)
+        ? response.message.map((m: string) => ({ message: m }))
+        : [];
+
+      return res.status(status).json({
+        error: {
+          code: status === 401 ? 'UNAUTHORIZED' : 'VALIDATION_ERROR',
+          message,
+          details,
+        },
+      });
+    }
+
+    return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Internal server error',
+        details: [],
+      },
+    });
+  }
+}
+
+function mapApiErrorToStatus(code: string): number {
+  switch (code) {
+    case 'UNAUTHORIZED':
+      return 401;
+    case 'FORBIDDEN':
+      return 403;
+    case 'NOT_FOUND':
+      return 404;
+    case 'CONFLICT':
+      return 409;
+    default:
+      return 400;
+  }
+}
+
