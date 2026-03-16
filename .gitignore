@@ -22,8 +22,9 @@ coverage/
 .env
 .env.*
 !.env.example
+.server.pid
+*.pid
 
 # Prisma artifacts
 backend/prisma/dev.db
 backend/prisma/dev.db-journal
-

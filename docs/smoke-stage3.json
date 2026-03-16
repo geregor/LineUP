@@ -1,0 +1,12 @@
+{
+  "userId": "807b0d83-cd7c-478a-b721-1a8ba33f99ec",
+  "registeredEmail": "smoke_782561@example.com",
+  "taskId": "377d38c2-48d2-44e7-9962-cdec768e1a6b",
+  "timeBlockId": "d41f7bc6-409a-497a-882d-368a57447263",
+  "tasksCount": 1,
+  "timeBlocksCount": 1,
+  "scheduleEntries": 0,
+  "rebuildId": "b24ab0e1-35b2-4dd5-a2b9-041e7dd04308",
+  "smokePassed": true,
+  "testedAt": "2026-03-16T10:51:10Z"
+}
