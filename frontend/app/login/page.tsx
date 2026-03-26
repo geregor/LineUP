@@ -3,11 +3,11 @@
 import { FormEvent, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { GoogleLogin } from '@react-oauth/google';
 import { AuthStore } from '@/lib/auth-store';
 import { HttpClient } from '@/lib/http-client';
 import { AuthApi } from '@/lib/api/auth-api';
 import { getReadableApiError } from '@/lib/api-error';
+import { config } from '@/lib/config';
 import { AuthUseCase } from '@/use-cases/auth-use-case';
 import styles from './page.module.scss';
 
@@ -16,7 +16,6 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const googleEnabled = Boolean(process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID);
 
   const useCase = useMemo(() => new AuthUseCase(new AuthApi(new HttpClient())), []);
 
@@ -29,17 +28,6 @@ export default function LoginPage() {
       router.push('/app/dashboard');
     } catch (err) {
       setError(getReadableApiError(err, 'Не удалось выполнить вход.'));
-    }
-  }
-
-  async function onGoogleToken(idToken: string) {
-    setError(null);
-    try {
-      const response = await useCase.loginWithGoogle(idToken);
-      AuthStore.setTokens(response.tokens);
-      router.push('/app/dashboard');
-    } catch (err) {
-      setError(`Ошибка входа через Google: ${getReadableApiError(err, 'Авторизация не выполнена.')}`);
     }
   }
 
@@ -59,9 +47,14 @@ export default function LoginPage() {
           placeholder="Почта"
           required
         />
-        <label className={styles.label} htmlFor="login-password">
-          Пароль
-        </label>
+        <div className={styles.labelRow}>
+          <label className={styles.label} htmlFor="login-password">
+            Пароль
+          </label>
+          <Link className={styles.inlineLink} href="/forgot-password">
+            Забыли пароль?
+          </Link>
+        </div>
         <input
           id="login-password"
           className={styles.input}
@@ -75,25 +68,13 @@ export default function LoginPage() {
           Войти
         </button>
 
-        {googleEnabled ? (
-          <div className={styles.google}>
-            <GoogleLogin
-              onSuccess={(credentialResponse) => {
-                if (credentialResponse.credential) {
-                  void onGoogleToken(credentialResponse.credential);
-                }
-              }}
-              onError={() => setError('Ошибка входа через Google')}
-            />
-          </div>
-        ) : (
-          <p className={styles.muted}>Вход через Google отключен: укажи `NEXT_PUBLIC_GOOGLE_CLIENT_ID`</p>
-        )}
+        <div className={styles.google}>
+          <a className={styles.googleButton} href={`${config.apiBaseUrl}/integrations/google/start?mode=login`}>
+            Вход через Google и Calendar
+          </a>
+        </div>
 
         {error && <div className={styles.error}>{error}</div>}
-        <p>
-          <Link href="/forgot-password">Забыли пароль?</Link>
-        </p>
         <p>
           Нет аккаунта? <Link href="/register">Зарегистрироваться</Link>
         </p>

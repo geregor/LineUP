@@ -12,10 +12,6 @@ export class AuthApi {
     return this.client.post<AuthResponse>('/auth/login', input);
   }
 
-  google(input: { idToken: string }) {
-    return this.client.post<AuthResponse>('/auth/google', input);
-  }
-
   refresh(input: { refreshToken: string }) {
     return this.client.post<{ tokens: { accessToken: string; refreshToken: string } }>('/auth/refresh', input);
   }

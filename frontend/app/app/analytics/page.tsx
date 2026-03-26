@@ -2,6 +2,7 @@
 
 import {
   ArcElement,
+  BarElement,
   CategoryScale,
   Chart as ChartJS,
   Legend,
@@ -10,7 +11,7 @@ import {
   PointElement,
   Tooltip,
 } from 'chart.js';
-import { Doughnut, Line } from 'react-chartjs-2';
+import { Bar, Doughnut, Line } from 'react-chartjs-2';
 import { useEffect, useMemo, useState } from 'react';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useApiFactory } from '@/hooks/use-api-factory';
@@ -18,7 +19,7 @@ import { AnalyticsUseCase } from '@/use-cases/analytics-use-case';
 import { WeeklyAnalytics } from '@/types/api';
 import styles from './page.module.scss';
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, ArcElement);
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, ArcElement, BarElement);
 
 function formatMinutes(totalMinutes: number) {
   const hours = Math.floor(totalMinutes / 60);
@@ -33,6 +34,15 @@ function toDateInputValue(value: Date) {
   const month = String(value.getMonth() + 1).padStart(2, '0');
   const day = String(value.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function formatBusiestDayLabel(value: string) {
+  const date = new Date(`${value}T12:00:00`);
+  const weekday = date.toLocaleDateString('ru-RU', { weekday: 'long' });
+  const normalizedWeekday = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${normalizedWeekday} (${day}.${month})`;
 }
 
 export default function AnalyticsPage() {
@@ -56,6 +66,7 @@ export default function AnalyticsPage() {
   const [toDate, setToDate] = useState(initialTo);
   const [analytics, setAnalytics] = useState<WeeklyAnalytics | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [structureChartMode, setStructureChartMode] = useState<'doughnut' | 'linear'>('doughnut');
 
   useEffect(() => {
     if (!authorized || !fromDate || !toDate) return;
@@ -83,6 +94,22 @@ export default function AnalyticsPage() {
     };
   }, [analytics]);
 
+  const structureBarData = useMemo(() => {
+    if (!analytics) return null;
+    return {
+      labels: ['Неделя'],
+      datasets: analytics.pie.map((segment) => ({
+        label: segment.label,
+        data: [segment.minutes],
+        backgroundColor: segment.color,
+        borderWidth: 0,
+        borderRadius: 10,
+        barThickness: 22,
+        maxBarThickness: 22,
+      })),
+    };
+  }, [analytics]);
+
   const lineData = useMemo(() => {
     if (!analytics) return null;
     return {
@@ -94,10 +121,72 @@ export default function AnalyticsPage() {
           borderColor: '#111111',
           backgroundColor: '#111111',
           tension: 0.35,
+          pointRadius: 3,
+          pointHoverRadius: 7,
+          pointHitRadius: 18,
         },
       ],
     };
   }, [analytics]);
+
+  const lineOptions = useMemo(
+    () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        y: {
+          min: 0,
+          max: 100,
+          ticks: {
+            stepSize: 10,
+          },
+        },
+      },
+    }),
+    [],
+  );
+
+  const doughnutOptions = useMemo(
+    () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '48%',
+    }),
+    [],
+  );
+
+  const structureBarOptions = useMemo(
+    () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      indexAxis: 'y' as const,
+      plugins: {
+        legend: {
+          position: 'top' as const,
+        },
+      },
+      scales: {
+        x: {
+          stacked: true,
+          min: 0,
+          max: analytics?.totalMinutes ?? undefined,
+          grid: {
+            display: false,
+          },
+          ticks: {
+            callback: (value: string | number) => `${Math.round(Number(value) / 60)} ч`,
+          },
+        },
+        y: {
+          stacked: true,
+          grid: {
+            display: false,
+          },
+        },
+      },
+    }),
+    [analytics?.totalMinutes],
+  );
 
   return (
     <div className={styles.page}>
@@ -132,13 +221,13 @@ export default function AnalyticsPage() {
             </article>
             <article className={styles.metricCard}>
               <span className={styles.metricLabel}>Самый загруженный день</span>
-              <strong>{analytics.busiestDay.slice(8, 10)}.{analytics.busiestDay.slice(5, 7)}</strong>
+              <strong>{formatBusiestDayLabel(analytics.busiestDay)}</strong>
               <small>Максимальный индекс загрузки за период</small>
             </article>
             <article className={styles.metricCard}>
               <span className={styles.metricLabel}>Свободное время</span>
               <strong>{formatMinutes(analytics.freeMinutes)}</strong>
-              <small>`personal` не считается занятостью</small>
+              <small>Доступные интервалы без сна, задач и обязательных блоков</small>
             </article>
             <article className={styles.metricCard}>
               <span className={styles.metricLabel}>Время на задачи</span>
@@ -149,9 +238,33 @@ export default function AnalyticsPage() {
 
           <div className={styles.grid}>
             <section className={styles.card}>
-              <h2>Структура времени за неделю</h2>
-              <p className={styles.muted}>Круговая диаграмма показывает, как распределено время за выбранный диапазон.</p>
-              <div className={styles.chartWrap}>{doughnutData && <Doughnut data={doughnutData} />}</div>
+              <div className={styles.cardHeader}>
+                <div>
+                  <h2>Структура времени за неделю</h2>
+                  <p className={styles.muted}>Круговая диаграмма показывает, как распределено время за выбранный диапазон.</p>
+                </div>
+                <div className={styles.chartModeToggle}>
+                  <button
+                    type="button"
+                    className={structureChartMode === 'doughnut' ? styles.chartModeActive : ''}
+                    onClick={() => setStructureChartMode('doughnut')}
+                  >
+                    Круговая
+                  </button>
+                  <button
+                    type="button"
+                    className={structureChartMode === 'linear' ? styles.chartModeActive : ''}
+                    onClick={() => setStructureChartMode('linear')}
+                  >
+                    Линейная
+                  </button>
+                </div>
+              </div>
+              <div className={`${styles.chartWrap} ${structureChartMode === 'doughnut' ? styles.doughnutWrap : styles.linearWrap}`}>
+                {structureChartMode === 'doughnut'
+                  ? doughnutData && <Doughnut data={doughnutData} options={doughnutOptions} />
+                  : structureBarData && <Bar data={structureBarData} options={structureBarOptions} />}
+              </div>
               <div className={styles.legendList}>
                 {analytics.pie.map((segment) => (
                   <div key={segment.key} className={styles.legendItem}>
@@ -166,7 +279,7 @@ export default function AnalyticsPage() {
             <section className={styles.card}>
               <h2>Загрузка по дням</h2>
               <p className={styles.muted}>Линейный график позволяет быстро увидеть перегруженные дни недели.</p>
-              <div className={styles.chartWrap}>{lineData && <Line data={lineData} options={{ responsive: true, maintainAspectRatio: false }} />}</div>
+              <div className={styles.chartWrap}>{lineData && <Line data={lineData} options={lineOptions} />}</div>
             </section>
           </div>
 

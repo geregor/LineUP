@@ -24,6 +24,24 @@ export type SuccessResponse = {
   success: true;
 };
 
+export type GoogleCalendarStatus = {
+  connected: boolean;
+  googleEmail: string | null;
+  calendarId: string | null;
+  lastSyncedAt: string | null;
+};
+
+export type GoogleCalendarConnectUrl = {
+  authUrl: string;
+};
+
+export type GoogleCalendarSyncResult = {
+  created: number;
+  updated: number;
+  deleted: number;
+  syncedAt: string;
+};
+
 export type Task = {
   id: string;
   userId: string;

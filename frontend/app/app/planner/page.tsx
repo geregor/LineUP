@@ -73,6 +73,7 @@ type QuarterDateTimeFieldProps = {
   value: string;
   onChange: (value: string) => void;
   required?: boolean;
+  disabledTimes?: Set<string>;
 };
 
 function toLocalDateKey(value: string | Date) {
@@ -319,7 +320,29 @@ function describeScheduleMode(mode: ScheduleMode) {
   return 'С учетом перерывов';
 }
 
-function QuarterDateTimeField({ dateId, timeId, value, onChange, required }: QuarterDateTimeFieldProps) {
+function calculateDisabledTaskStartTimes(blocks: TimeBlock[], dateValue: string, durationMin: number) {
+  if (!dateValue) return new Set<string>();
+
+  const disabled = new Set<string>();
+  const blockedSegments = blocks
+    .filter((block) => block.isActive && block.isFixed)
+    .flatMap((block) => buildBlockSegmentsForDay(block, dateValue));
+
+  if (blockedSegments.length === 0) return disabled;
+
+  for (const option of quarterTimeOptions) {
+    const start = new Date(`${dateValue}T${option}:00`);
+    const end = new Date(start.getTime() + Math.max(SLOT_MINUTES, durationMin) * 60000);
+    const intersectsBlocked = blockedSegments.some((segment) => start < segment.end && end > segment.start);
+    if (intersectsBlocked) {
+      disabled.add(option);
+    }
+  }
+
+  return disabled;
+}
+
+function QuarterDateTimeField({ dateId, timeId, value, onChange, required, disabledTimes }: QuarterDateTimeFieldProps) {
   const dateValue = toDateInputValue(value);
   const timeValue = toTimeInputValue(value);
 
@@ -344,7 +367,7 @@ function QuarterDateTimeField({ dateId, timeId, value, onChange, required }: Qua
           disabled={!dateValue}
         >
           {quarterTimeOptions.map((option) => (
-            <option key={option} value={option}>
+            <option key={option} value={option} disabled={option !== timeValue && disabledTimes?.has(option)}>
               {option}
             </option>
           ))}
@@ -367,6 +390,7 @@ export default function PlannerPage() {
   const [scheduleEntries, setScheduleEntries] = useState<ScheduleEntry[]>([]);
   const [snapshots, setSnapshots] = useState<ScheduleSnapshot[]>([]);
   const [planMessage, setPlanMessage] = useState('');
+  const [lastConflictTitles, setLastConflictTitles] = useState<string[]>([]);
 
   const [viewMode, setViewMode] = useState<PlannerViewMode>('week');
   const [formType, setFormType] = useState<FormType>('task');
@@ -820,6 +844,7 @@ export default function PlannerPage() {
       const timeBlockEntries = range.entries.filter((entry) => entry.entryType === 'time_block').length;
       const taskEntries = range.entries.filter((entry) => entry.entryType === 'task').length;
       const conflictText = rebuild.conflicts.length > 0 ? rebuild.conflicts.join(', ') : 'none';
+      setLastConflictTitles(rebuild.conflicts);
       setPlanMessage(
         `${describeScheduleMode(rebuild.strategy)}: задач=${taskEntries}, временных блоков=${timeBlockEntries}, всего записей=${range.entries.length}, не размещено=${rebuild.skippedTasks}, конфликты=${conflictText === 'none' ? 'нет' : conflictText}`,
       );
@@ -954,6 +979,17 @@ export default function PlannerPage() {
     () => plannerItems.filter((item) => item.kind === 'task' && !item.at),
     [plannerItems],
   );
+
+  const conflictTasks = useMemo(() => {
+    if (lastConflictTitles.length === 0) return [] as Task[];
+    const titleSet = new Set(lastConflictTitles);
+    return tasks.filter((task) => titleSet.has(task.title) && task.status !== 'done' && task.status !== 'cancelled');
+  }, [lastConflictTitles, tasks]);
+
+  const taskPreferredStartDisabledTimes = useMemo(() => {
+    const dateValue = toDateInputValue(taskPreferredStart);
+    return calculateDisabledTaskStartTimes(blocks, dateValue, taskDuration);
+  }, [blocks, taskPreferredStart, taskDuration]);
 
   const timelineEvents = useMemo<TimelineEvent[]>(() => {
     if (!timelineDay) return [];
@@ -1200,6 +1236,32 @@ export default function PlannerPage() {
         {planMessage && <p className={styles.planMessage}>{planMessage}</p>}
       </section>
 
+      {conflictTasks.length > 0 && (
+        <section className={styles.conflictPanel}>
+          <div className={styles.conflictHeader}>
+            <div>
+              <h3>Неразмещенные задачи</h3>
+              <p className={styles.muted}>Эти задачи не удалось встроить в расписание. Открой задачу и измени длительность, дедлайн или время начала.</p>
+            </div>
+          </div>
+          <div className={styles.conflictList}>
+            {conflictTasks.map((task) => (
+              <article key={task.id} className={styles.conflictCard}>
+                <div>
+                  <strong>{task.title}</strong>
+                  <p>
+                    {`Приоритет ${task.priority} • ${formatDurationMinutes(task.durationMin)}${task.deadline ? ` • дедлайн ${formatTime(task.deadline)}` : ''}`}
+                  </p>
+                </div>
+                <button type="button" onClick={() => void beginEditTask(task.id)}>
+                  Изменить
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
       {showForm && (
         <section className={styles.formPane}>
           <div className={styles.segment}>
@@ -1225,6 +1287,7 @@ export default function PlannerPage() {
                     timeId="planner-task-start-time"
                     value={taskPreferredStart}
                     onChange={setTaskPreferredStart}
+                    disabledTimes={taskPreferredStartDisabledTimes}
                   />
                 </div>
                 <div>
@@ -1443,6 +1506,9 @@ export default function PlannerPage() {
                           title="Переместить задачу"
                         >
                           ⤢
+                        </button>
+                        <button type="button" onClick={() => void markTaskDone(event.sourceId)}>
+                          Выполнено
                         </button>
                         <button type="button" onClick={() => void beginEditTask(event.sourceId)}>
                           Изменить

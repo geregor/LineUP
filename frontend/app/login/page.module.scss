@@ -26,6 +26,23 @@
   font-weight: 600;
 }
 
+.labelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inlineLink {
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.inlineLink:hover {
+  color: var(--text);
+}
+
 .input {
   padding: 10px 12px;
   border-radius: 10px;
@@ -45,6 +62,18 @@
 .google {
   display: flex;
   justify-content: center;
+}
+
+.googleButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 16px;
+  color: var(--text);
+  text-decoration: none;
+  background: #fff;
 }
 
 .error {

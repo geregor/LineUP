@@ -42,6 +42,36 @@
   gap: 14px;
 }
 
+.cardHeader {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.chartModeToggle {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px;
+  background: #fff;
+}
+
+.chartModeToggle button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.chartModeActive {
+  background: #111111 !important;
+  color: #ffffff !important;
+}
+
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -80,6 +110,16 @@
 .chartWrap {
   min-height: 320px;
   position: relative;
+}
+
+.doughnutWrap {
+  min-height: 246px;
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.linearWrap {
+  min-height: 120px;
 }
 
 .legendList {
@@ -166,7 +206,8 @@
 
 @media (max-width: 720px) {
   .header,
-  .range {
+  .range,
+  .cardHeader {
     flex-direction: column;
   }
 
