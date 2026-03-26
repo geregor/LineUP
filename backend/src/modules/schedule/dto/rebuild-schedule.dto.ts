@@ -10,10 +10,10 @@ export class RebuildScheduleDto {
   @IsISO8601()
   to!: string;
 
-  @ApiPropertyOptional({ example: 'priority', enum: ['priority', 'break_optimized'] })
+  @ApiPropertyOptional({ example: 'compress', enum: ['compress', 'break_optimized', 'priority'] })
   @IsOptional()
-  @IsIn(['priority', 'break_optimized'])
-  strategy?: 'priority' | 'break_optimized';
+  @IsIn(['compress', 'break_optimized', 'priority'])
+  strategy?: 'compress' | 'break_optimized' | 'priority';
 
   @ApiPropertyOptional({ example: 30, minimum: 15, maximum: 360, description: 'Длина перерыва между задачами в минутах' })
   @IsOptional()

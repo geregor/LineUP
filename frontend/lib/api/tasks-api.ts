@@ -10,6 +10,10 @@ export class TasksApi {
     );
   }
 
+  get(id: string) {
+    return this.client.get<Task>(`/tasks/${id}`);
+  }
+
   create(input: {
     title: string;
     description?: string;
@@ -23,7 +27,20 @@ export class TasksApi {
     return this.client.post<Task>('/tasks', input);
   }
 
-  update(id: string, input: Partial<{ status: string; priority: number; title: string; deadline: string | null; preferredStart: string | null }>) {
+  update(
+    id: string,
+    input: Partial<{
+      status: string;
+      priority: number;
+      title: string;
+      description: string | null;
+      deadline: string | null;
+      preferredStart: string | null;
+      durationMin: number;
+      complexity: number;
+      isSplitAllowed: boolean;
+    }>,
+  ) {
     return this.client.patch<{ id: string; status?: string; priority?: number; title?: string; updatedAt: string }>(
       `/tasks/${id}`,
       input,

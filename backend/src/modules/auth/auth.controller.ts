@@ -6,6 +6,8 @@ import { RegisterDto } from './dto/register.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
+import { PasswordResetRequestDto } from './dto/password-reset-request.dto';
+import { PasswordResetConfirmDto } from './dto/password-reset-confirm.dto';
 import { toUserResponse } from '../users/user.mapper';
 import { AuthResponseDto, RefreshResponseDto } from './dto/tokens.dto';
 import { SuccessResponseDto } from '../common/dto/success-response.dto';
@@ -52,5 +54,19 @@ export class AuthController {
   async google(@Body() body: GoogleLoginDto) {
     const result = await this.auth.loginWithGoogle(body);
     return { user: toUserResponse(result.user), tokens: result.tokens };
+  }
+
+  @Post('password-reset/request')
+  @ApiOperation({ summary: 'Запросить сброс пароля по email' })
+  @ApiOkResponse({ description: 'Email найден, можно переходить к смене пароля', type: SuccessResponseDto })
+  async requestPasswordReset(@Body() body: PasswordResetRequestDto) {
+    return await this.auth.requestPasswordReset(body);
+  }
+
+  @Post('password-reset/confirm')
+  @ApiOperation({ summary: 'Сменить пароль по email' })
+  @ApiOkResponse({ description: 'Пароль успешно изменен', type: SuccessResponseDto })
+  async confirmPasswordReset(@Body() body: PasswordResetConfirmDto) {
+    return await this.auth.confirmPasswordReset(body);
   }
 }

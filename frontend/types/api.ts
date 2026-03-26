@@ -20,6 +20,10 @@ export type AuthResponse = {
   tokens: AuthTokens;
 };
 
+export type SuccessResponse = {
+  success: true;
+};
+
 export type Task = {
   id: string;
   userId: string;
@@ -66,13 +70,63 @@ export type ScheduleEntry = {
   isLocked: boolean;
 };
 
+export type ScheduleEntryUpdateResult = {
+  entry: ScheduleEntry;
+};
+
 export type ScheduleRebuildResult = {
   rebuildId: string;
   updatedEntries: number;
   skippedTasks: number;
   overloadDays: string[];
   generatedRecommendations: number;
-  strategy: 'priority' | 'break_optimized';
+  strategy: 'compress' | 'break_optimized';
   slotMinutes: number;
   conflicts: string[];
+};
+
+export type ScheduleSnapshot = {
+  id: string;
+  createdByAction: string;
+  createdAt: string;
+  itemsCount: number;
+};
+
+export type ScheduleSnapshotRestoreResult = {
+  restoredSnapshotId: string;
+  restoredEntries: number;
+  createdAt: string;
+};
+
+export type AnalyticsPieSegment = {
+  key: string;
+  label: string;
+  minutes: number;
+  color: string;
+};
+
+export type AnalyticsDayBreakdown = {
+  date: string;
+  weekday: string;
+  sleepMinutes: number;
+  taskMinutes: number;
+  occupiedMinutes: number;
+  freeMinutes: number;
+  personalWindowMinutes: number;
+  loadIndex: number;
+};
+
+export type WeeklyAnalytics = {
+  from: string;
+  to: string;
+  totalMinutes: number;
+  sleepMinutes: number;
+  taskMinutes: number;
+  occupiedMinutes: number;
+  freeMinutes: number;
+  personalWindowMinutes: number;
+  loadIndex: number;
+  busiestDay: string;
+  pie: AnalyticsPieSegment[];
+  days: AnalyticsDayBreakdown[];
 };

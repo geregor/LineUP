@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { AuthStore } from '@/lib/auth-store';
 import { HttpClient } from '@/lib/http-client';
 import { AuthApi } from '@/lib/api/auth-api';
+import { getReadableApiError } from '@/lib/api-error';
 import { AuthUseCase } from '@/use-cases/auth-use-case';
 import styles from './page.module.scss';
 
@@ -23,30 +24,30 @@ export default function RegisterPage() {
     setError(null);
     try {
       const response = await useCase.register(name, email, password);
-      AuthStore.setAccessToken(response.tokens.accessToken);
+      AuthStore.setTokens(response.tokens);
       router.push('/app/dashboard');
     } catch (err) {
-      setError(String(err));
+      setError(getReadableApiError(err, 'Не удалось создать аккаунт.'));
     }
   }
 
   return (
     <div className={styles.wrap}>
       <form className={styles.card} onSubmit={onSubmit}>
-        <h1>Create account</h1>
+        <h1>Создание аккаунта</h1>
         <label className={styles.label} htmlFor="register-name">
-          Name
+          Имя
         </label>
         <input
           id="register-name"
           className={styles.input}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="name"
+          placeholder="Имя"
           required
         />
         <label className={styles.label} htmlFor="register-email">
-          Email
+          Почта
         </label>
         <input
           id="register-email"
@@ -54,11 +55,11 @@ export default function RegisterPage() {
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="email"
+          placeholder="Почта"
           required
         />
         <label className={styles.label} htmlFor="register-password">
-          Password
+          Пароль
         </label>
         <input
           id="register-password"
@@ -66,16 +67,16 @@ export default function RegisterPage() {
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="password"
+          placeholder="Пароль"
           required
         />
         <button className={styles.button} type="submit">
-          Register
+          Зарегистрироваться
         </button>
 
-        {error && <pre className={styles.error}>{error}</pre>}
+        {error && <div className={styles.error}>{error}</div>}
         <p>
-          Already have account? <Link href="/login">Login</Link>
+          Уже есть аккаунт? <Link href="/login">Войти</Link>
         </p>
       </form>
     </div>

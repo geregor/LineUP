@@ -2,6 +2,8 @@ import { AuthStore } from '@/lib/auth-store';
 import { config } from '@/lib/config';
 
 export class HttpClient {
+  private static refreshPromise: Promise<string | null> | null = null;
+
   constructor(private readonly token?: string | null) {}
 
   async get<T>(path: string): Promise<T> {
@@ -27,8 +29,13 @@ export class HttpClient {
   }
 
   private async request<T>(path: string, init: RequestInit): Promise<T> {
+    return this.requestWithAuthRetry<T>(path, init, true);
+  }
+
+  private async requestWithAuthRetry<T>(path: string, init: RequestInit, allowRefresh: boolean): Promise<T> {
     const headers: HeadersInit = { 'Content-Type': 'application/json' };
-    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const accessToken = AuthStore.getAccessToken() ?? this.token;
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
     const response = await fetch(`${config.apiBaseUrl}${path}`, {
       ...init,
@@ -38,12 +45,60 @@ export class HttpClient {
 
     if (!response.ok) {
       const text = await response.text();
+      const isAuthRoute = path.startsWith('/auth/');
+      if (response.status === 401 && allowRefresh && !isAuthRoute && typeof window !== 'undefined') {
+        const refreshedAccessToken = await HttpClient.refreshAccessToken();
+        if (refreshedAccessToken) {
+          return this.requestWithAuthRetry<T>(path, init, false);
+        }
+      }
+
       if (response.status === 401 && typeof window !== 'undefined') {
         AuthStore.clear();
-        window.location.href = '/login';
+        const publicAuthRoutes = new Set(['/login', '/register']);
+        if (!publicAuthRoutes.has(window.location.pathname)) {
+          window.location.href = '/login';
+        }
       }
       throw new Error(text || `HTTP ${response.status}`);
     }
     return (await response.json()) as T;
+  }
+
+  private static async refreshAccessToken() {
+    if (typeof window === 'undefined') return null;
+    const refreshToken = AuthStore.getRefreshToken();
+    if (!refreshToken) return null;
+
+    if (!HttpClient.refreshPromise) {
+      HttpClient.refreshPromise = (async () => {
+        try {
+          const response = await fetch(`${config.apiBaseUrl}/auth/refresh`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken }),
+            cache: 'no-store',
+          });
+
+          if (!response.ok) {
+            AuthStore.clear();
+            return null;
+          }
+
+          const data = (await response.json()) as {
+            tokens: { accessToken: string; refreshToken: string };
+          };
+          AuthStore.setTokens(data.tokens);
+          return data.tokens.accessToken;
+        } catch {
+          AuthStore.clear();
+          return null;
+        } finally {
+          HttpClient.refreshPromise = null;
+        }
+      })();
+    }
+
+    return HttpClient.refreshPromise;
   }
 }

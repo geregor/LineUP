@@ -7,6 +7,7 @@ import { GoogleLogin } from '@react-oauth/google';
 import { AuthStore } from '@/lib/auth-store';
 import { HttpClient } from '@/lib/http-client';
 import { AuthApi } from '@/lib/api/auth-api';
+import { getReadableApiError } from '@/lib/api-error';
 import { AuthUseCase } from '@/use-cases/auth-use-case';
 import styles from './page.module.scss';
 
@@ -24,10 +25,10 @@ export default function LoginPage() {
     setError(null);
     try {
       const response = await useCase.login(email, password);
-      AuthStore.setAccessToken(response.tokens.accessToken);
+      AuthStore.setTokens(response.tokens);
       router.push('/app/dashboard');
     } catch (err) {
-      setError(String(err));
+      setError(getReadableApiError(err, 'Не удалось выполнить вход.'));
     }
   }
 
@@ -35,19 +36,19 @@ export default function LoginPage() {
     setError(null);
     try {
       const response = await useCase.loginWithGoogle(idToken);
-      AuthStore.setAccessToken(response.tokens.accessToken);
+      AuthStore.setTokens(response.tokens);
       router.push('/app/dashboard');
     } catch (err) {
-      setError(`Google login error: ${String(err)}`);
+      setError(`Ошибка входа через Google: ${getReadableApiError(err, 'Авторизация не выполнена.')}`);
     }
   }
 
   return (
     <div className={styles.wrap}>
       <form className={styles.card} onSubmit={onSubmit}>
-        <h1>LineUP Login</h1>
+        <h1>Вход в LineUP</h1>
         <label className={styles.label} htmlFor="login-email">
-          Email
+          Почта
         </label>
         <input
           id="login-email"
@@ -55,11 +56,11 @@ export default function LoginPage() {
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="email"
+          placeholder="Почта"
           required
         />
         <label className={styles.label} htmlFor="login-password">
-          Password
+          Пароль
         </label>
         <input
           id="login-password"
@@ -67,11 +68,11 @@ export default function LoginPage() {
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="password"
+          placeholder="Пароль"
           required
         />
         <button className={styles.button} type="submit">
-          Sign in
+          Войти
         </button>
 
         {googleEnabled ? (
@@ -82,16 +83,19 @@ export default function LoginPage() {
                   void onGoogleToken(credentialResponse.credential);
                 }
               }}
-              onError={() => setError('Google login failed')}
+              onError={() => setError('Ошибка входа через Google')}
             />
           </div>
         ) : (
-          <p className={styles.muted}>Google Auth disabled: set NEXT_PUBLIC_GOOGLE_CLIENT_ID</p>
+          <p className={styles.muted}>Вход через Google отключен: укажи `NEXT_PUBLIC_GOOGLE_CLIENT_ID`</p>
         )}
 
-        {error && <pre className={styles.error}>{error}</pre>}
+        {error && <div className={styles.error}>{error}</div>}
         <p>
-          No account? <Link href="/register">Register</Link>
+          <Link href="/forgot-password">Забыли пароль?</Link>
+        </p>
+        <p>
+          Нет аккаунта? <Link href="/register">Зарегистрироваться</Link>
         </p>
       </form>
     </div>

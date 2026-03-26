@@ -19,19 +19,28 @@ export default function ProfilePage() {
     void authApi.me().then(setUser).catch(() => null);
   }, [authorized, authApi]);
 
-  function logout() {
-    AuthStore.clear();
-    router.push('/login');
+  async function logout() {
+    const refreshToken = AuthStore.getRefreshToken();
+    try {
+      if (refreshToken) {
+        await authApi.logout({ refreshToken });
+      }
+    } catch {
+      // Ignore logout transport errors and clear local session anyway.
+    } finally {
+      AuthStore.clear();
+      router.push('/login');
+    }
   }
 
   return (
     <div className={styles.page}>
-      <h1>Profile</h1>
+      <h1>Профиль</h1>
       <section className={styles.card}>
-        <p>Name: {user?.name ?? '-'}</p>
-        <p>Email: {user?.email ?? '-'}</p>
-        <p>Timezone: {user?.timezone ?? '-'}</p>
-        <button onClick={logout}>Logout</button>
+        <p>Имя: {user?.name ?? '-'}</p>
+        <p>Почта: {user?.email ?? '-'}</p>
+        <p>Часовой пояс: {user?.timezone ?? '-'}</p>
+        <button onClick={logout}>Выйти</button>
       </section>
     </div>
   );

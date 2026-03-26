@@ -13,12 +13,12 @@ export default function RecommendationsPage() {
   useAuthGuard();
   return (
     <div className={styles.page}>
-      <h1>Recommendations</h1>
+      <h1>Рекомендации</h1>
       <div className={styles.list}>
         {mockRules.map((rule) => (
           <article className={styles.card} key={rule}>
             <p>{rule}</p>
-            <button>Apply</button>
+            <button>Применить</button>
           </article>
         ))}
       </div>

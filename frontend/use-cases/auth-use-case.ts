@@ -14,4 +14,12 @@ export class AuthUseCase {
   loginWithGoogle(idToken: string) {
     return this.authApi.google({ idToken });
   }
+
+  requestPasswordReset(email: string) {
+    return this.authApi.requestPasswordReset({ email });
+  }
+
+  confirmPasswordReset(email: string, password: string, passwordConfirm: string) {
+    return this.authApi.confirmPasswordReset({ email, password, passwordConfirm });
+  }
 }

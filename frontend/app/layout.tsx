@@ -9,8 +9,8 @@ const montserrat = Montserrat({
 });
 
 export const metadata: Metadata = {
-  title: 'LineUP Prototype',
-  description: 'Minimal frontend prototype for function demo',
+  title: 'LineUP',
+  description: 'Планирование задач, расписания и анализ недельной загрузки',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

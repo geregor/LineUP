@@ -1,11 +1,18 @@
-import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt.guard';
 import { ApiError } from '../common/errors';
 import { ScheduleService } from './schedule.service';
 import { RebuildScheduleDto } from './dto/rebuild-schedule.dto';
-import { ScheduleRebuildResponseDto, ScheduleResponseDto } from './dto/schedule-response.dto';
+import { ScheduleEntryUpdateResponseDto, ScheduleRebuildResponseDto, ScheduleResponseDto } from './dto/schedule-response.dto';
+import {
+  CreateScheduleSnapshotDto,
+  ScheduleSnapshotDto,
+  ScheduleSnapshotListResponseDto,
+  ScheduleSnapshotRestoreResponseDto,
+} from './dto/schedule-snapshot.dto';
+import { UpdateScheduleEntryDto } from './dto/update-schedule-entry.dto';
 
 type AuthedRequest = Request & { user?: { userId: string } };
 
@@ -61,8 +68,66 @@ export class ScheduleController {
       fromDate,
       toDate,
       body.includeRecommendations ?? false,
-      body.strategy ?? 'priority',
+      body.strategy === 'priority' ? 'compress' : body.strategy ?? 'compress',
       body.breakDurationMin ?? 15,
     );
+  }
+
+  @Patch('entries/:id')
+  @ApiOperation({ summary: 'Обновить размещение элемента расписания' })
+  @ApiOkResponse({ description: 'Элемент расписания обновлен', type: ScheduleEntryUpdateResponseDto })
+  async updateEntry(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: UpdateScheduleEntryDto) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+
+    const entry = await this.schedule.updateEntry(userId, id, {
+      startTime: body.startTime ? new Date(body.startTime) : undefined,
+      endTime: body.endTime ? new Date(body.endTime) : undefined,
+    });
+
+    return {
+      entry: {
+        id: entry.id,
+        entryType: entry.entryType,
+        taskId: entry.taskId,
+        timeBlockId: entry.timeBlockId,
+        startTime: entry.startTime.toISOString(),
+        endTime: entry.endTime.toISOString(),
+        status: entry.status,
+        source: entry.source,
+        isLocked: entry.isLocked,
+      },
+    };
+  }
+
+  @Post('snapshots')
+  @ApiOperation({ summary: 'Сохранить текущую версию расписания' })
+  @ApiOkResponse({ description: 'Версия расписания сохранена', type: ScheduleSnapshotDto })
+  async saveSnapshot(@Req() req: AuthedRequest, @Body() body: CreateScheduleSnapshotDto) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+
+    return this.schedule.saveSnapshot(userId, body.createdByAction ?? 'manual_snapshot');
+  }
+
+  @Get('snapshots')
+  @ApiOperation({ summary: 'Получить список сохраненных версий расписания' })
+  @ApiOkResponse({ description: 'Список версий расписания', type: ScheduleSnapshotListResponseDto })
+  async listSnapshots(@Req() req: AuthedRequest) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+
+    const items = await this.schedule.listSnapshots(userId);
+    return { items };
+  }
+
+  @Post('snapshots/:id/restore')
+  @ApiOperation({ summary: 'Восстановить сохраненную версию расписания' })
+  @ApiOkResponse({ description: 'Версия расписания восстановлена', type: ScheduleSnapshotRestoreResponseDto })
+  async restoreSnapshot(@Req() req: AuthedRequest, @Param('id') id: string) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+
+    return this.schedule.restoreSnapshot(userId, id);
   }
 }

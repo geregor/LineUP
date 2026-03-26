@@ -41,6 +41,11 @@ export class ScheduleResponseDto {
   entries!: ScheduleEntryResponseDto[];
 }
 
+export class ScheduleEntryUpdateResponseDto {
+  @ApiProperty({ type: ScheduleEntryResponseDto })
+  entry!: ScheduleEntryResponseDto;
+}
+
 export class ScheduleRebuildResponseDto {
   @ApiProperty({ example: 'f5b39606-fb79-42cf-ac0f-bec7d6b02132' })
   rebuildId!: string;
@@ -57,8 +62,8 @@ export class ScheduleRebuildResponseDto {
   @ApiProperty({ example: 3 })
   generatedRecommendations!: number;
 
-  @ApiProperty({ example: 'priority', enum: ['priority', 'break_optimized'] })
-  strategy!: 'priority' | 'break_optimized';
+  @ApiProperty({ example: 'compress', enum: ['compress', 'break_optimized'] })
+  strategy!: 'compress' | 'break_optimized';
 
   @ApiProperty({ example: 15 })
   slotMinutes!: number;

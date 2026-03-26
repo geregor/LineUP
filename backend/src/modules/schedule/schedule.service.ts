@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { EntrySource, EntryType, Prisma, TaskStatus, TimeBlockType } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 
-type RebuildStrategy = 'priority' | 'break_optimized';
+type RebuildStrategy = 'compress' | 'break_optimized';
 
 type Interval = {
   start: Date;
@@ -29,6 +30,24 @@ type ExpandedBlock = {
   end: Date;
 };
 
+type SnapshotSummary = {
+  id: string;
+  createdByAction: string;
+  createdAt: string;
+  itemsCount: number;
+};
+
+type SnapshotItemRecord = {
+  taskId: string | null;
+  timeBlockId: string | null;
+  entryType: EntryType;
+  startTime: Date;
+  endTime: Date;
+  status: Prisma.ScheduleEntryCreateManyInput['status'];
+  source: Prisma.ScheduleEntryCreateManyInput['source'];
+  isLocked: boolean;
+};
+
 const SLOT_MINUTES = 15;
 
 @Injectable()
@@ -45,14 +64,64 @@ export class ScheduleService {
     });
   }
 
+  async updateEntry(
+    userId: string,
+    entryId: string,
+    input: { startTime?: Date; endTime?: Date },
+  ) {
+    const entry = await this.prisma.scheduleEntry.findFirst({
+      where: { id: entryId, userId },
+    });
+
+    if (!entry) {
+      throw new ApiError('NOT_FOUND', 'Schedule entry not found');
+    }
+
+    if (entry.entryType !== EntryType.task || !entry.taskId) {
+      throw new ApiError('VALIDATION_ERROR', 'Only task schedule entries can be moved');
+    }
+
+    const nextStart = input.startTime ?? entry.startTime;
+    const nextEnd = input.endTime ?? entry.endTime;
+
+    if (nextEnd <= nextStart) {
+      throw new ApiError('VALIDATION_ERROR', 'Schedule entry end must be later than start');
+    }
+
+    const scheduledMinutes = Math.max(15, Math.round((nextEnd.getTime() - nextStart.getTime()) / 60000));
+
+    const [updatedEntry] = await this.prisma.$transaction([
+      this.prisma.scheduleEntry.update({
+        where: { id: entry.id },
+        data: {
+          startTime: nextStart,
+          endTime: nextEnd,
+        },
+      }),
+      this.prisma.task.update({
+        where: { id: entry.taskId },
+        data: {
+          preferredStart: nextStart,
+          durationMin: scheduledMinutes,
+          scheduledMinutes,
+          status: TaskStatus.scheduled,
+        },
+      }),
+    ]);
+
+    return updatedEntry;
+  }
+
   async rebuild(
     userId: string,
     from: Date,
     to: Date,
     includeRecommendations: boolean,
-    strategy: RebuildStrategy = 'priority',
+    strategy: RebuildStrategy = 'compress',
     breakDurationMin = SLOT_MINUTES,
   ) {
+    await this.saveSnapshot(userId, 'manual_rebuild');
+
     const [tasks, timeBlocks] = await Promise.all([
       this.prisma.task.findMany({
         where: {
@@ -83,14 +152,12 @@ export class ScheduleService {
     }));
 
     const sortedTasks = [...taskCandidates].sort((left, right) => {
-      if (strategy === 'priority') {
-        if (right.priority !== left.priority) return right.priority - left.priority;
-        if (!!left.deadline !== !!right.deadline) return left.deadline ? -1 : 1;
-      }
+      if (!!left.deadline !== !!right.deadline) return left.deadline ? -1 : 1;
       if (left.deadline && right.deadline) {
         const deadlineDiff = left.deadline.getTime() - right.deadline.getTime();
         if (deadlineDiff !== 0) return deadlineDiff;
       }
+      if (right.priority !== left.priority) return right.priority - left.priority;
       if (!!left.preferredStart !== !!right.preferredStart) return left.preferredStart ? -1 : 1;
       if (left.preferredStart && right.preferredStart) {
         const preferredDiff = left.preferredStart.getTime() - right.preferredStart.getTime();
@@ -170,6 +237,145 @@ export class ScheduleService {
       strategy,
       slotMinutes: SLOT_MINUTES,
       conflicts,
+    };
+  }
+
+  async saveSnapshot(userId: string, createdByAction = 'manual_snapshot') {
+    const entries = await this.prisma.scheduleEntry.findMany({
+      where: { userId },
+      orderBy: { startTime: 'asc' },
+    });
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.scheduleSnapshot.deleteMany({ where: { userId } });
+
+      const snapshot = await tx.scheduleSnapshot.create({
+        data: {
+          id: randomUUID(),
+          userId,
+          createdByAction,
+        },
+      });
+
+      if (entries.length > 0) {
+        await tx.scheduleSnapshotItem.createMany({
+          data: entries.map((entry) => ({
+            id: randomUUID(),
+            snapshotId: snapshot.id,
+            taskId: entry.taskId,
+            timeBlockId: entry.timeBlockId,
+            entryType: entry.entryType,
+            startTime: entry.startTime,
+            endTime: entry.endTime,
+            status: entry.status,
+            source: entry.source,
+            isLocked: entry.isLocked,
+          })),
+        });
+      }
+
+      return {
+        id: snapshot.id,
+        createdByAction: snapshot.createdByAction,
+        createdAt: snapshot.createdAt.toISOString(),
+        itemsCount: entries.length,
+      };
+    });
+  }
+
+  async listSnapshots(userId: string) {
+    const snapshots = (await this.prisma.scheduleSnapshot.findMany({
+      where: { userId },
+      include: {
+        _count: {
+          select: { items: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as Array<{
+      id: string;
+      createdByAction: string;
+      createdAt: Date;
+      _count: { items: number };
+    }>;
+
+    return snapshots.map<SnapshotSummary>((snapshot) => ({
+      id: snapshot.id,
+      createdByAction: snapshot.createdByAction,
+      createdAt: snapshot.createdAt.toISOString(),
+      itemsCount: snapshot._count.items,
+    }));
+  }
+
+  async restoreSnapshot(userId: string, snapshotId: string) {
+    const snapshot = (await this.prisma.scheduleSnapshot.findFirst({
+      where: { id: snapshotId, userId },
+      include: {
+        items: {
+          orderBy: { startTime: 'asc' },
+        },
+      },
+    })) as
+      | {
+          id: string;
+          createdAt: Date;
+          items: SnapshotItemRecord[];
+        }
+      | null;
+
+    if (!snapshot) {
+      throw new ApiError('NOT_FOUND', 'Schedule snapshot not found');
+    }
+
+    const taskIdsInSnapshot = [...new Set(snapshot.items.map((item: SnapshotItemRecord) => item.taskId).filter(Boolean))] as string[];
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.scheduleEntry.deleteMany({ where: { userId } });
+
+      if (snapshot.items.length > 0) {
+        await tx.scheduleEntry.createMany({
+          data: snapshot.items.map((item) => ({
+            id: randomUUID(),
+            userId,
+            taskId: item.taskId,
+            timeBlockId: item.timeBlockId,
+            entryType: item.entryType,
+            startTime: item.startTime,
+            endTime: item.endTime,
+            status: item.status,
+            source: item.source,
+            isLocked: item.isLocked,
+          })),
+        });
+      }
+
+      await tx.task.updateMany({
+        where: { userId, status: TaskStatus.scheduled },
+        data: {
+          status: TaskStatus.pending,
+          scheduledMinutes: 0,
+        },
+      });
+
+      for (const taskId of taskIdsInSnapshot) {
+        const minutes = snapshot.items
+          .filter((item: SnapshotItemRecord) => item.taskId === taskId)
+          .reduce((sum: number, item: SnapshotItemRecord) => sum + Math.round((item.endTime.getTime() - item.startTime.getTime()) / 60000), 0);
+
+        await tx.task.updateMany({
+          where: { id: taskId, userId },
+          data: {
+            status: TaskStatus.scheduled,
+            scheduledMinutes: minutes,
+          },
+        });
+      }
+    });
+
+    return {
+      restoredSnapshotId: snapshot.id,
+      restoredEntries: snapshot.items.length,
+      createdAt: snapshot.createdAt.toISOString(),
     };
   }
 

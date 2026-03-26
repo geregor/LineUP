@@ -2,18 +2,20 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useSyncStatus } from './sync-status';
 import styles from './Sidebar.module.scss';
 
 const links = [
-  { href: '/app/dashboard', label: 'Dashboard' },
-  { href: '/app/planner', label: 'Planner' },
-  { href: '/app/analytics', label: 'Analytics' },
-  { href: '/app/recommendations', label: 'Recommendations' },
-  { href: '/app/profile', label: 'Profile' },
+  { href: '/app/dashboard', label: 'Панель' },
+  { href: '/app/planner', label: 'Планировщик' },
+  { href: '/app/analytics', label: 'Аналитика' },
+  { href: '/app/recommendations', label: 'Рекомендации' },
+  { href: '/app/profile', label: 'Профиль' },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { syncing } = useSyncStatus();
   return (
     <aside className={styles.sidebar}>
       <h2 className={styles.logo}>LineUP</h2>
@@ -28,6 +30,10 @@ export function Sidebar() {
           </Link>
         ))}
       </nav>
+      <div className={styles.footerStatus}>
+        <span className={`${styles.syncDot} ${syncing ? styles.syncDotActive : ''}`} />
+        <span>{syncing ? 'Синхронизация' : 'Готово к синхронизации'}</span>
+      </div>
     </aside>
   );
 }

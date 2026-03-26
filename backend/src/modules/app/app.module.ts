@@ -6,6 +6,7 @@ import { TasksModule } from '../tasks/tasks.module';
 import { TimeBlocksModule } from '../time-blocks/time-blocks.module';
 import { UsersModule } from '../users/users.module';
 import { ScheduleModule } from '../schedule/schedule.module';
+import { AnalyticsModule } from '../analytics/analytics.module';
 import { AppController } from './app.controller';
 
 @Module({
@@ -18,6 +19,7 @@ import { AppController } from './app.controller';
     TasksModule,
     TimeBlocksModule,
     ScheduleModule,
+    AnalyticsModule,
   ],
 })
 export class AppModule {}

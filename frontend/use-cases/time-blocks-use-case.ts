@@ -7,6 +7,10 @@ export class TimeBlocksUseCase {
     return this.timeBlocksApi.list();
   }
 
+  get(id: string) {
+    return this.timeBlocksApi.get(id);
+  }
+
   create(input: {
     title: string;
     description?: string;
@@ -19,6 +23,23 @@ export class TimeBlocksUseCase {
     isActive: boolean;
   }) {
     return this.timeBlocksApi.create(input);
+  }
+
+  update(
+    id: string,
+    input: Partial<{
+      title: string;
+      description: string | null;
+      color: string | null;
+      type: string;
+      startTime: string;
+      endTime: string;
+      repeatRule: string | null;
+      isFixed: boolean;
+      isActive: boolean;
+    }>,
+  ) {
+    return this.timeBlocksApi.update(id, input);
   }
 
   remove(id: string) {

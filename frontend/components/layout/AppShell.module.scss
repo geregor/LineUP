@@ -1,9 +1,21 @@
 .shell {
-  display: flex;
   min-height: 100vh;
+  --sidebar-width: 240px;
 }
 
 .main {
-  flex: 1;
+  min-height: 100vh;
+  margin-left: var(--sidebar-width);
   padding: 24px;
+}
+
+@media (max-width: 900px) {
+  .shell {
+    --sidebar-width: 0px;
+  }
+
+  .main {
+    margin-left: 0;
+    padding: 20px 16px;
+  }
 }

@@ -93,6 +93,7 @@ model User {
   tasks           Task[]
   timeBlocks      TimeBlock[]
   scheduleEntries ScheduleEntry[]
+  scheduleSnapshots ScheduleSnapshot[]
   loadMetrics     LoadMetric[]
   recommendations Recommendation[]
   notifications   NotificationLog[]
@@ -171,6 +172,38 @@ model ScheduleEntry {
   @@index([taskId])
   @@index([timeBlockId])
   @@map("schedule_entries")
+}
+
+model ScheduleSnapshot {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  createdByAction String   @map("created_by_action") @db.VarChar(64)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  user  User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items ScheduleSnapshotItem[]
+
+  @@index([userId, createdAt])
+  @@map("schedule_snapshots")
+}
+
+model ScheduleSnapshotItem {
+  id          String      @id @default(uuid()) @db.Uuid
+  snapshotId  String      @map("snapshot_id") @db.Uuid
+  taskId      String?     @map("task_id") @db.Uuid
+  timeBlockId String?     @map("time_block_id") @db.Uuid
+  entryType   EntryType   @map("entry_type")
+  startTime   DateTime    @map("start_time")
+  endTime     DateTime    @map("end_time")
+  status      EntryStatus @default(planned)
+  source      EntrySource @default(system)
+  isLocked    Boolean     @default(false) @map("is_locked")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  snapshot ScheduleSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@index([snapshotId])
+  @@map("schedule_snapshot_items")
 }
 
 model LoadMetric {

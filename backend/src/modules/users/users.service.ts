@@ -30,5 +30,11 @@ export class UsersService {
       data: input,
     });
   }
-}
 
+  updatePasswordByEmail(email: string, passwordHash: string) {
+    return this.prisma.user.update({
+      where: { email },
+      data: { passwordHash },
+    });
+  }
+}

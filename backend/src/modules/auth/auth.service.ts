@@ -69,6 +69,30 @@ export class AuthService {
     return { success: true };
   }
 
+  async requestPasswordReset(input: { email: string }): Promise<{ success: true }> {
+    const user = await this.users.findByEmail(input.email);
+    if (!user) {
+      throw new ApiError('NOT_FOUND', 'User with this email was not found');
+    }
+
+    return { success: true };
+  }
+
+  async confirmPasswordReset(input: { email: string; password: string; passwordConfirm: string }): Promise<{ success: true }> {
+    if (input.password !== input.passwordConfirm) {
+      throw new ApiError('VALIDATION_ERROR', 'Passwords do not match');
+    }
+
+    const user = await this.users.findByEmail(input.email);
+    if (!user) {
+      throw new ApiError('NOT_FOUND', 'User with this email was not found');
+    }
+
+    const passwordHash = await bcrypt.hash(input.password, 10);
+    await this.users.updatePasswordByEmail(input.email, passwordHash);
+    return { success: true };
+  }
+
   async loginWithGoogle(input: { idToken: string }): Promise<{ user: User; tokens: { accessToken: string; refreshToken: string } }> {
     const googleClientId = this.config.get<string>('GOOGLE_CLIENT_ID');
     if (!googleClientId) throw new ApiError('INTERNAL_ERROR', 'GOOGLE_CLIENT_ID is not configured');

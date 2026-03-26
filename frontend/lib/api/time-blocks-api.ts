@@ -8,6 +8,10 @@ export class TimeBlocksApi {
     return this.client.get<{ items: TimeBlock[] }>('/time-blocks');
   }
 
+  get(id: string) {
+    return this.client.get<TimeBlock>(`/time-blocks/${id}`);
+  }
+
   create(input: {
     title: string;
     description?: string;
@@ -20,6 +24,29 @@ export class TimeBlocksApi {
     isActive: boolean;
   }) {
     return this.client.post<TimeBlock>('/time-blocks', input);
+  }
+
+  update(
+    id: string,
+    input: Partial<{
+      title: string;
+      description: string | null;
+      color: string | null;
+      type: string;
+      startTime: string;
+      endTime: string;
+      repeatRule: string | null;
+      isFixed: boolean;
+      isActive: boolean;
+    }>,
+  ) {
+    return this.client.patch<{
+      id: string;
+      title?: string;
+      isFixed?: boolean;
+      repeatRule?: string | null;
+      updatedAt: string;
+    }>(`/time-blocks/${id}`, input);
   }
 
   remove(id: string) {

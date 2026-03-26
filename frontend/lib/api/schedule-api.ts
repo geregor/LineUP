@@ -1,5 +1,5 @@
 import { HttpClient } from '@/lib/http-client';
-import { ScheduleEntry, ScheduleRebuildResult } from '@/types/api';
+import { ScheduleEntry, ScheduleEntryUpdateResult, ScheduleRebuildResult, ScheduleSnapshot, ScheduleSnapshotRestoreResult } from '@/types/api';
 
 export class ScheduleApi {
   constructor(private readonly client: HttpClient) {}
@@ -10,7 +10,7 @@ export class ScheduleApi {
     );
   }
 
-  rebuild(fromIso: string, toIso: string, strategy: 'priority' | 'break_optimized', breakDurationMin: number) {
+  rebuild(fromIso: string, toIso: string, strategy: 'compress' | 'break_optimized', breakDurationMin: number) {
     return this.client.post<ScheduleRebuildResult>('/schedule/rebuild', {
       from: fromIso,
       to: toIso,
@@ -18,5 +18,21 @@ export class ScheduleApi {
       breakDurationMin,
       includeRecommendations: true,
     });
+  }
+
+  updateEntry(id: string, input: { startTime?: string; endTime?: string }) {
+    return this.client.patch<ScheduleEntryUpdateResult>(`/schedule/entries/${id}`, input);
+  }
+
+  saveSnapshot(createdByAction = 'manual_snapshot') {
+    return this.client.post<ScheduleSnapshot>('/schedule/snapshots', { createdByAction });
+  }
+
+  listSnapshots() {
+    return this.client.get<{ items: ScheduleSnapshot[] }>('/schedule/snapshots');
+  }
+
+  restoreSnapshot(id: string) {
+    return this.client.post<ScheduleSnapshotRestoreResult>(`/schedule/snapshots/${id}/restore`);
   }
 }
