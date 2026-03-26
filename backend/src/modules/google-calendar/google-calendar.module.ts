@@ -5,9 +5,10 @@ import { GoogleCalendarController } from './google-calendar.controller';
 import { GoogleCalendarService } from './google-calendar.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { UsersModule } from '../users/users.module';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [PrismaModule, UsersModule, ConfigModule, JwtModule],
+  imports: [PrismaModule, UsersModule, ConfigModule, JwtModule, AuthModule],
   controllers: [GoogleCalendarController],
   providers: [GoogleCalendarService],
   exports: [GoogleCalendarService],

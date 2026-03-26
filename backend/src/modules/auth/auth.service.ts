@@ -126,6 +126,10 @@ export class AuthService {
     return { user, tokens };
   }
 
+  async issueTokensForUser(input: { userId: string; email: string }) {
+    return this.issueTokens(input);
+  }
+
   private async issueTokens(input: {
     userId: string;
     email: string;

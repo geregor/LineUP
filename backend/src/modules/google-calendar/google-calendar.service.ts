@@ -6,6 +6,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { ApiError } from '../common/errors';
+import { AuthService } from '../auth/auth.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 
@@ -43,6 +44,7 @@ export class GoogleCalendarService {
     private readonly users: UsersService,
     private readonly config: ConfigService,
     private readonly jwt: JwtService,
+    private readonly auth: AuthService,
   ) {}
 
   async buildLoginAuthUrl(mode: 'login' | 'connect') {
@@ -56,8 +58,13 @@ export class GoogleCalendarService {
   async handleCallback(code: string, stateToken: string) {
     const state = await this.verifyState(stateToken);
     const oauth = this.createOAuthClient();
-    const tokenResult = await oauth.getToken({ code, redirect_uri: this.getRedirectUri() });
-    const tokens = tokenResult.tokens;
+    let tokens: { access_token?: string | null; refresh_token?: string | null; expiry_date?: number | null };
+    try {
+      const tokenResult = await oauth.getToken({ code, redirect_uri: this.getRedirectUri() });
+      tokens = tokenResult.tokens;
+    } catch (error) {
+      throw this.mapGoogleOAuthError(error, 'Google OAuth token exchange failed');
+    }
 
     if (!tokens.access_token || !tokens.refresh_token) {
       throw new ApiError('INTERNAL_ERROR', 'Google OAuth did not return required tokens. Re-consent is required.');
@@ -79,7 +86,7 @@ export class GoogleCalendarService {
 
       await this.upsertIntegration(user.id, googleUser, tokens);
 
-      const appTokens = await this.issueAppTokens(user.id, user.email);
+      const appTokens = await this.auth.issueTokensForUser({ userId: user.id, email: user.email });
       const frontendBase = this.getFrontendBaseUrl();
       const params = new URLSearchParams({
         accessToken: appTokens.accessToken,
@@ -392,10 +399,15 @@ export class GoogleCalendarService {
   }
 
   private createOAuthClient() {
+    const redirectUri = this.getRedirectUri();
+    if (!/^https?:\/\/.+/i.test(redirectUri)) {
+      throw new ApiError('INTERNAL_ERROR', `Invalid redirect_uri: ${redirectUri}`);
+    }
+
     return new OAuth2Client({
       clientId: this.getGoogleClientId(),
       clientSecret: this.getGoogleClientSecret(),
-      redirectUri: this.getRedirectUri(),
+      redirectUri,
     });
   }
 
@@ -405,7 +417,8 @@ export class GoogleCalendarService {
     });
 
     if (!response.ok) {
-      throw new ApiError('INTERNAL_ERROR', 'Failed to load Google profile');
+      const text = await response.text();
+      throw new ApiError('INTERNAL_ERROR', `Failed to load Google profile: ${text}`);
     }
 
     const data = (await response.json()) as GoogleUserInfo;
@@ -443,17 +456,6 @@ export class GoogleCalendarService {
     }
   }
 
-  private async issueAppTokens(userId: string, email: string) {
-    const accessToken = await this.jwt.signAsync({ sub: userId, email });
-    const refreshSecret = this.config.get<string>('JWT_REFRESH_SECRET') ?? 'dev_refresh_secret';
-    const refreshExpiresIn = this.config.get<string>('JWT_REFRESH_EXPIRES_IN') ?? '30d';
-    const refreshToken = await this.jwt.signAsync(
-      { sub: userId, email },
-      { secret: refreshSecret, expiresIn: refreshExpiresIn as any },
-    );
-    return { accessToken, refreshToken };
-  }
-
   private async createGooglePasswordHash(googleUser: GoogleUserInfo) {
     return bcrypt.hash(`google_${googleUser.sub}`, 10);
   }
@@ -488,5 +490,34 @@ export class GoogleCalendarService {
       return apiBase.replace(/\/api\/v1\/?$/, '');
     }
     return 'http://localhost:3001';
+  }
+
+  private mapGoogleOAuthError(error: unknown, fallback: string) {
+    const message = this.extractGoogleErrorMessage(error);
+    if (message.toLowerCase().includes('redirect_uri')) {
+      return new ApiError('INTERNAL_ERROR', `Invalid redirect_uri: ${message}`);
+    }
+    return new ApiError('INTERNAL_ERROR', `${fallback}: ${message}`);
+  }
+
+  private extractGoogleErrorMessage(error: unknown) {
+    if (error instanceof ApiError) return error.message;
+    if (error instanceof Error && error.message) return error.message;
+    if (typeof error === 'object' && error !== null) {
+      const anyError = error as { response?: { data?: unknown }; message?: string; error?: string; error_description?: string };
+      if (typeof anyError.error_description === 'string' && anyError.error_description) {
+        return anyError.error ? `${anyError.error}: ${anyError.error_description}` : anyError.error_description;
+      }
+      if (typeof anyError.error === 'string' && anyError.error) return anyError.error;
+      const responseData = anyError.response?.data;
+      if (typeof responseData === 'string' && responseData) return responseData;
+      if (responseData && typeof responseData === 'object') {
+        const maybeError = responseData as { error?: string; error_description?: string };
+        if (maybeError.error_description) return maybeError.error ? `${maybeError.error}: ${maybeError.error_description}` : maybeError.error_description;
+        if (maybeError.error) return maybeError.error;
+      }
+      if (typeof anyError.message === 'string' && anyError.message) return anyError.message;
+    }
+    return 'Unknown Google OAuth error';
   }
 }

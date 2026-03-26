@@ -29,8 +29,23 @@ export class GoogleCalendarController {
       throw new ApiError('VALIDATION_ERROR', 'Google callback is missing code or state');
     }
 
-    const redirectUrl = await this.googleCalendar.handleCallback(code, state);
-    return res.redirect(redirectUrl);
+    try {
+      const redirectUrl = await this.googleCalendar.handleCallback(code, state);
+      return res.redirect(redirectUrl);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
+
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : typeof error === 'string'
+            ? error
+            : 'Unknown Google callback error';
+
+      throw new ApiError('INTERNAL_ERROR', `Google callback failed: ${message}`);
+    }
   }
 
   @Get('status')
