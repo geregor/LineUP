@@ -18,6 +18,11 @@ export class UpdateTaskDto {
   @IsDateString()
   deadline?: string | null;
 
+  @ApiPropertyOptional({ example: '2026-04-20T09:00:00Z', description: 'Желаемое время начала, ISO 8601, null для очистки' })
+  @IsOptional()
+  @IsDateString()
+  preferredStart?: string | null;
+
   @ApiPropertyOptional({ example: 200, minimum: 1 })
   @IsOptional()
   @IsInt()
@@ -48,4 +53,3 @@ export class UpdateTaskDto {
   @IsBoolean()
   isSplitAllowed?: boolean;
 }
-

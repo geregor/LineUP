@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import { OAuth2Client } from 'google-auth-library';
 import { ApiError } from '../common/errors';
 import { UsersService } from '../users/users.service';
 import type { User } from '@prisma/client';
@@ -68,6 +69,39 @@ export class AuthService {
     return { success: true };
   }
 
+  async loginWithGoogle(input: { idToken: string }): Promise<{ user: User; tokens: { accessToken: string; refreshToken: string } }> {
+    const googleClientId = this.config.get<string>('GOOGLE_CLIENT_ID');
+    if (!googleClientId) throw new ApiError('INTERNAL_ERROR', 'GOOGLE_CLIENT_ID is not configured');
+
+    const oauthClient = new OAuth2Client(googleClientId);
+    let payload: { email?: string; name?: string; sub?: string } | undefined;
+    try {
+      const ticket = await oauthClient.verifyIdToken({
+        idToken: input.idToken,
+        audience: googleClientId,
+      });
+      payload = ticket.getPayload() as any;
+    } catch {
+      throw new ApiError('UNAUTHORIZED', 'Invalid Google token');
+    }
+
+    if (!payload?.email) throw new ApiError('UNAUTHORIZED', 'Google token has no email');
+
+    let user = await this.users.findByEmail(payload.email);
+    if (!user) {
+      const passwordHash = await bcrypt.hash(`google_${payload.sub ?? payload.email}`, 10);
+      user = await this.users.create({
+        email: payload.email,
+        passwordHash,
+        name: payload.name ?? payload.email.split('@')[0],
+        timezone: 'Europe/Moscow',
+      });
+    }
+
+    const tokens = await this.issueTokens({ userId: user.id, email: user.email });
+    return { user, tokens };
+  }
+
   private async issueTokens(input: {
     userId: string;
     email: string;
@@ -84,4 +118,3 @@ export class AuthService {
     return { accessToken, refreshToken };
   }
 }
-

@@ -6,8 +6,10 @@ import { TasksModule } from '../tasks/tasks.module';
 import { TimeBlocksModule } from '../time-blocks/time-blocks.module';
 import { UsersModule } from '../users/users.module';
 import { ScheduleModule } from '../schedule/schedule.module';
+import { AppController } from './app.controller';
 
 @Module({
+  controllers: [AppController],
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
@@ -19,4 +21,3 @@ import { ScheduleModule } from '../schedule/schedule.module';
   ],
 })
 export class AppModule {}
-

@@ -56,4 +56,13 @@ export class ScheduleRebuildResponseDto {
 
   @ApiProperty({ example: 3 })
   generatedRecommendations!: number;
+
+  @ApiProperty({ example: 'priority', enum: ['priority', 'break_optimized'] })
+  strategy!: 'priority' | 'break_optimized';
+
+  @ApiProperty({ example: 15 })
+  slotMinutes!: number;
+
+  @ApiProperty({ example: ['Task 2'], type: [String] })
+  conflicts!: string[];
 }

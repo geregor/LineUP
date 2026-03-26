@@ -16,6 +16,11 @@ export class CreateTaskDto {
   @IsDateString()
   deadline?: string;
 
+  @ApiPropertyOptional({ example: '2026-04-20T09:00:00Z', description: 'Желаемое время начала, ISO 8601' })
+  @IsOptional()
+  @IsDateString()
+  preferredStart?: string;
+
   @ApiProperty({ example: 180, minimum: 1 })
   @IsInt()
   @Min(1)
@@ -40,4 +45,3 @@ export class CreateTaskDto {
   @IsBoolean()
   isSplitAllowed?: boolean;
 }
-

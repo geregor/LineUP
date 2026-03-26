@@ -42,5 +42,9 @@ export class UpdateTimeBlockDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
-}
 
+  @ApiPropertyOptional({ example: '#D4E2FF', nullable: true })
+  @IsOptional()
+  @IsString()
+  color?: string | null;
+}

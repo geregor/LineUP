@@ -5,6 +5,7 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { LogoutDto } from './dto/logout.dto';
+import { GoogleLoginDto } from './dto/google-login.dto';
 import { toUserResponse } from '../users/user.mapper';
 import { AuthResponseDto, RefreshResponseDto } from './dto/tokens.dto';
 import { SuccessResponseDto } from '../common/dto/success-response.dto';
@@ -43,5 +44,13 @@ export class AuthController {
   @ApiOkResponse({ description: 'Успешный выход', type: SuccessResponseDto })
   async logout(@Body() _body: LogoutDto) {
     return await this.auth.logout();
+  }
+
+  @Post('google')
+  @ApiOperation({ summary: 'Вход через Google ID token' })
+  @ApiOkResponse({ description: 'Успешный вход через Google', type: AuthResponseDto })
+  async google(@Body() body: GoogleLoginDto) {
+    const result = await this.auth.loginWithGoogle(body);
+    return { user: toUserResponse(result.user), tokens: result.tokens };
   }
 }

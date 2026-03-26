@@ -105,7 +105,8 @@ model Task {
   userId         String     @map("user_id") @db.Uuid
   title          String     @db.VarChar(200)
   description    String?    @db.Text
-  deadline    DateTime?
+  deadline       DateTime?
+  preferredStart DateTime?  @map("preferred_start")
   durationMin    Int        @map("duration_min")
   priority       Int        @default(3) @db.SmallInt
   complexity     Int        @default(3) @db.SmallInt
@@ -131,6 +132,7 @@ model TimeBlock {
   userId      String        @map("user_id") @db.Uuid
   title       String        @db.VarChar(200)
   description String?       @db.Text
+  color       String?       @db.VarChar(32)
   isActive    Boolean       @default(true) @map("is_active")
   type        TimeBlockType
   startTime   DateTime      @map("start_time")

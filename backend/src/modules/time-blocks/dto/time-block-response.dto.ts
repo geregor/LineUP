@@ -14,6 +14,9 @@ export class TimeBlockResponseDto {
   @ApiProperty({ example: 'Пары в университете', nullable: true })
   description!: string | null;
 
+  @ApiProperty({ example: '#D4E2FF', nullable: true })
+  color!: string | null;
+
   @ApiProperty({ enum: TimeBlockType, example: TimeBlockType.study })
   type!: TimeBlockType;
 
@@ -51,6 +54,9 @@ export class TimeBlockListItemDto {
 
   @ApiProperty({ example: '2026-03-16T08:00:00Z' })
   startTime!: string;
+
+  @ApiProperty({ example: '#D4E2FF', nullable: true })
+  color!: string | null;
 
   @ApiProperty({ example: '2026-03-16T12:00:00Z' })
   endTime!: string;

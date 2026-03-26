@@ -38,5 +38,9 @@ export class CreateTimeBlockDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
-}
 
+  @ApiPropertyOptional({ example: '#D4E2FF' })
+  @IsOptional()
+  @IsString()
+  color?: string;
+}

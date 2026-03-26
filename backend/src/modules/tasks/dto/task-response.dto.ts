@@ -18,6 +18,9 @@ export class TaskResponseDto {
   @ApiProperty({ example: '2026-04-20T18:00:00Z', nullable: true })
   deadline!: string | null;
 
+  @ApiProperty({ example: '2026-04-20T09:00:00Z', nullable: true })
+  preferredStart!: string | null;
+
   @ApiProperty({ example: 180 })
   durationMin!: number;
 
@@ -55,6 +58,9 @@ export class TaskListItemDto {
 
   @ApiProperty({ example: '2026-04-20T18:00:00Z', nullable: true })
   deadline!: string | null;
+
+  @ApiProperty({ example: '2026-04-20T09:00:00Z', nullable: true })
+  preferredStart!: string | null;
 
   @ApiProperty({ example: 180 })
   durationMin!: number;

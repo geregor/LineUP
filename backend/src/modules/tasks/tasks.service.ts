@@ -7,13 +7,14 @@ import { TaskStatus } from '@prisma/client';
 export class TasksService {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(userId: string, input: { title: string; description?: string; deadline?: Date | null; durationMin: number; priority?: number; complexity?: number; isSplitAllowed?: boolean }) {
+  create(userId: string, input: { title: string; description?: string; deadline?: Date | null; preferredStart?: Date | null; durationMin: number; priority?: number; complexity?: number; isSplitAllowed?: boolean }) {
     return this.prisma.task.create({
       data: {
         userId,
         title: input.title,
         description: input.description,
         deadline: input.deadline ?? null,
+        preferredStart: input.preferredStart ?? null,
         durationMin: input.durationMin,
         priority: input.priority ?? 3,
         complexity: input.complexity ?? 3,
@@ -48,7 +49,7 @@ export class TasksService {
     ]);
   }
 
-  update(userId: string, id: string, input: Partial<{ title: string; description: string | null; deadline: Date | null; durationMin: number; priority: number; complexity: number; status: TaskStatus; isSplitAllowed: boolean }>) {
+  update(userId: string, id: string, input: Partial<{ title: string; description: string | null; deadline: Date | null; preferredStart: Date | null; durationMin: number; priority: number; complexity: number; status: TaskStatus; isSplitAllowed: boolean; completedAt: Date | null }>) {
     return this.prisma.task.updateMany({
       where: { id, userId },
       data: input,
@@ -61,4 +62,3 @@ export class TasksService {
     return { success: true as const };
   }
 }
-

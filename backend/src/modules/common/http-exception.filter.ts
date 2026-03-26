@@ -41,7 +41,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
       return res.status(status).json({
         error: {
-          code: status === 401 ? 'UNAUTHORIZED' : 'VALIDATION_ERROR',
+          code:
+            status === 401
+              ? 'UNAUTHORIZED'
+              : status === 404
+                ? 'NOT_FOUND'
+                : 'VALIDATION_ERROR',
           message,
           details,
         },
@@ -72,4 +77,3 @@ function mapApiErrorToStatus(code: string): number {
       return 400;
   }
 }
-

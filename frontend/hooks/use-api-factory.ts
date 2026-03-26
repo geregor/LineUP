@@ -1,0 +1,19 @@
+'use client';
+
+import { AuthStore } from '@/lib/auth-store';
+import { HttpClient } from '@/lib/http-client';
+import { AuthApi } from '@/lib/api/auth-api';
+import { TasksApi } from '@/lib/api/tasks-api';
+import { TimeBlocksApi } from '@/lib/api/time-blocks-api';
+import { ScheduleApi } from '@/lib/api/schedule-api';
+
+export function useApiFactory() {
+  const token = AuthStore.getAccessToken();
+  const client = new HttpClient(token);
+  return {
+    authApi: new AuthApi(client),
+    tasksApi: new TasksApi(client),
+    timeBlocksApi: new TimeBlocksApi(client),
+    scheduleApi: new ScheduleApi(client),
+  };
+}

@@ -6,16 +6,19 @@ import { ApiError } from '../common/errors';
 export class TimeBlocksService {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(userId: string, input: { title: string; description?: string; type: any; startTime: Date; endTime: Date; repeatRule?: string; isFixed?: boolean; isActive?: boolean }) {
+  create(userId: string, input: { title: string; description?: string; color?: string | null; type: any; startTime: Date; endTime: Date; repeatRule?: string; isFixed?: boolean; isActive?: boolean }) {
+    const autoRepeatRule = input.type === 'sleep' && !input.repeatRule ? 'FREQ=DAILY' : input.repeatRule;
+
     return this.prisma.timeBlock.create({
       data: {
         userId,
         title: input.title,
         description: input.description,
+        color: input.color ?? null,
         type: input.type,
         startTime: input.startTime,
         endTime: input.endTime,
-        repeatRule: input.repeatRule,
+        repeatRule: autoRepeatRule,
         isFixed: input.isFixed ?? true,
         isActive: input.isActive ?? true,
       },
@@ -55,4 +58,3 @@ export class TimeBlocksService {
     return { success: true as const };
   }
 }
-

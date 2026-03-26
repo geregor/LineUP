@@ -29,6 +29,7 @@ export class TasksController {
     const task = await this.tasks.create(userId, {
       ...body,
       deadline: body.deadline ? new Date(body.deadline) : undefined,
+      preferredStart: body.preferredStart ? new Date(body.preferredStart) : undefined,
     });
     return toTaskResponse(task);
   }
@@ -88,6 +89,9 @@ export class TasksController {
 
     const data: any = { ...body };
     if (body.deadline !== undefined) data.deadline = body.deadline === null ? null : new Date(body.deadline);
+    if (body.preferredStart !== undefined) {
+      data.preferredStart = body.preferredStart === null ? null : new Date(body.preferredStart);
+    }
 
     const res = await this.tasks.update(userId, id, data);
     if (res.count === 0) throw new ApiError('NOT_FOUND', 'Task not found');

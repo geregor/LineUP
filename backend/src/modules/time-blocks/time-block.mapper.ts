@@ -6,6 +6,7 @@ export function toTimeBlockResponse(tb: TimeBlock) {
     userId: tb.userId,
     title: tb.title,
     description: tb.description,
+    color: tb.color,
     type: tb.type,
     startTime: tb.startTime.toISOString(),
     endTime: tb.endTime.toISOString(),
@@ -22,10 +23,10 @@ export function toTimeBlockListItem(tb: TimeBlock) {
     id: tb.id,
     title: tb.title,
     type: tb.type,
+    color: tb.color,
     startTime: tb.startTime.toISOString(),
     endTime: tb.endTime.toISOString(),
     isFixed: tb.isFixed,
     isActive: tb.isActive,
   };
 }
-

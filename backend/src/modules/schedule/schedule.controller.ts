@@ -56,6 +56,13 @@ export class ScheduleController {
 
     const fromDate = new Date(body.from);
     const toDate = new Date(body.to);
-    return this.schedule.rebuild(userId, fromDate, toDate, body.includeRecommendations ?? false);
+    return this.schedule.rebuild(
+      userId,
+      fromDate,
+      toDate,
+      body.includeRecommendations ?? false,
+      body.strategy ?? 'priority',
+      body.breakDurationMin ?? 15,
+    );
   }
 }

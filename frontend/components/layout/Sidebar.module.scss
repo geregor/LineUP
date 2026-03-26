@@ -1,0 +1,32 @@
+.sidebar {
+  width: 240px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  min-height: 100vh;
+  padding: 24px 16px;
+}
+
+.logo {
+  margin: 0 0 20px;
+  font-size: 24px;
+  letter-spacing: 0.03em;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.link {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  color: var(--muted);
+}
+
+.active {
+  color: var(--text);
+  background: var(--surface-alt);
+  border-color: var(--border);
+}

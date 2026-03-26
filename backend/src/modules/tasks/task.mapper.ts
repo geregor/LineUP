@@ -7,6 +7,7 @@ export function toTaskResponse(task: Task) {
     title: task.title,
     description: task.description,
     deadline: task.deadline ? task.deadline.toISOString() : null,
+    preferredStart: task.preferredStart ? task.preferredStart.toISOString() : null,
     durationMin: task.durationMin,
     priority: task.priority,
     complexity: task.complexity,
@@ -24,9 +25,9 @@ export function toTaskListItem(task: Task) {
     id: task.id,
     title: task.title,
     deadline: task.deadline ? task.deadline.toISOString() : null,
+    preferredStart: task.preferredStart ? task.preferredStart.toISOString() : null,
     durationMin: task.durationMin,
     priority: task.priority,
     status: task.status,
   };
 }
-
