@@ -1,0 +1,673 @@
+import { Injectable } from '@nestjs/common';
+import { EntryType, Prisma, RecommendationType, TaskStatus, TimeBlockType } from '@prisma/client';
+import { randomUUID } from 'crypto';
+import { ApiError } from '../common/errors';
+import { PrismaService } from '../prisma/prisma.service';
+import { ScheduleService } from '../schedule/schedule.service';
+
+type Interval = { start: Date; end: Date };
+
+type ExpandedBlock = { id: string; title: string; type: TimeBlockType; start: Date; end: Date };
+type ScheduledTaskEntry = {
+  id: string;
+  taskId: string;
+  title: string;
+  priority: number;
+  durationMin: number;
+  deadline: Date | null;
+  preferredStart: Date | null;
+  createdAt: Date;
+  startTime: Date;
+  endTime: Date;
+};
+type ActiveTask = {
+  id: string;
+  title: string;
+  priority: number;
+  durationMin: number;
+  deadline: Date | null;
+  preferredStart: Date | null;
+  createdAt: Date;
+};
+type RecommendationImpact = {
+  weekLoadBefore: number;
+  weekLoadAfter: number;
+  primaryDayDate: string | null;
+  primaryDayLoadBefore: number | null;
+  primaryDayLoadAfter: number | null;
+  secondaryDayDate: string | null;
+  secondaryDayLoadBefore: number | null;
+  secondaryDayLoadAfter: number | null;
+  conflictsBefore: number;
+  conflictsAfter: number;
+  movedMinutes: number;
+  freedMinutes: number;
+};
+type ActionMutation = { scheduleEntryId: string; taskId: string; startTime: string; endTime: string };
+type RecommendationPayload = { mutations: ActionMutation[] };
+type RecommendationDraft = {
+  type: RecommendationType;
+  title: string;
+  description: string;
+  reason: string;
+  priority: number;
+  targetDate: string | null;
+  primaryTaskId: string;
+  impact: RecommendationImpact;
+  actionPayload: RecommendationPayload;
+};
+
+const SLOT_MINUTES = 15;
+
+@Injectable()
+export class RecommendationsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scheduleService: ScheduleService,
+  ) {}
+
+  async list(userId: string, from?: Date, to?: Date) {
+    const recommendations = await this.prisma.recommendation.findMany({
+      where: {
+        userId,
+        ...(from || to
+          ? {
+              createdAt: {
+                ...(from ? { gte: from } : {}),
+                ...(to ? { lte: to } : {}),
+              },
+            }
+          : {}),
+      },
+      include: { task: true },
+      orderBy: [{ isApplied: 'asc' }, { priority: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const taskMap = new Map(recommendations.flatMap((item) => (item.task ? [[item.task.id, item.task]] : [])));
+    return recommendations.map((item) => this.toResponse(item, taskMap));
+  }
+
+  async generate(userId: string, from: Date, to: Date, forceRefresh: boolean) {
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from >= to) {
+      throw new ApiError('VALIDATION_ERROR', 'Некорректный диапазон генерации рекомендаций');
+    }
+
+    if (forceRefresh) {
+      await this.prisma.recommendation.deleteMany({ where: { userId, isApplied: false } });
+    }
+
+    const [tasks, entries, timeBlocks] = await Promise.all([
+      this.prisma.task.findMany({
+        where: { userId, status: { in: [TaskStatus.pending, TaskStatus.scheduled, TaskStatus.in_progress] } },
+        orderBy: [{ createdAt: 'asc' }],
+      }),
+      this.prisma.scheduleEntry.findMany({
+        where: { userId, AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }] },
+        include: { task: true },
+        orderBy: { startTime: 'asc' },
+      }),
+      this.prisma.timeBlock.findMany({
+        where: { userId, isActive: true, AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }] },
+        orderBy: { startTime: 'asc' },
+      }),
+    ]);
+
+    await this.prisma.recommendation.deleteMany({ where: { userId, isApplied: false } });
+
+    const activeTasks = tasks.map<ActiveTask>((task) => ({
+      id: task.id,
+      title: task.title,
+      priority: task.priority,
+      durationMin: task.durationMin,
+      deadline: task.deadline,
+      preferredStart: task.preferredStart,
+      createdAt: task.createdAt,
+    }));
+
+    const expandedBlocks = this.expandBlocks(timeBlocks, from, to);
+    const scheduledTaskEntries = entries
+      .filter((entry) => entry.entryType === EntryType.task && entry.task)
+      .map<ScheduledTaskEntry>((entry) => ({
+        id: entry.id,
+        taskId: entry.taskId!,
+        title: entry.task!.title,
+        priority: entry.task!.priority,
+        durationMin: Math.round((entry.endTime.getTime() - entry.startTime.getTime()) / 60000),
+        deadline: entry.task!.deadline,
+        preferredStart: entry.task!.preferredStart,
+        createdAt: entry.task!.createdAt,
+        startTime: entry.startTime,
+        endTime: entry.endTime,
+      }));
+
+    const summaryBefore = this.buildSummary(entries, expandedBlocks, activeTasks, from, to);
+    const drafts = [
+      ...this.buildMoveTaskRecommendations(scheduledTaskEntries, entries, expandedBlocks, activeTasks, from, to, summaryBefore),
+      ...this.buildBufferRecommendations(scheduledTaskEntries, entries, expandedBlocks, activeTasks, from, to, summaryBefore),
+      ...this.buildUnscheduledRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
+    ].sort((left, right) => right.priority - left.priority).slice(0, 6);
+
+    const created = await this.prisma.$transaction(
+      drafts.map((item) =>
+        this.prisma.recommendation.create({
+          data: {
+            id: randomUUID(),
+            userId,
+            taskId: item.primaryTaskId,
+            type: item.type,
+            title: item.title,
+            description: item.description,
+            reason: item.reason,
+            priority: item.priority,
+            targetDate: item.targetDate ? new Date(item.targetDate) : null,
+            impact: item.impact as unknown as Prisma.InputJsonValue,
+            actionPayload: item.actionPayload as unknown as Prisma.InputJsonValue,
+          },
+          include: { task: true },
+        }),
+      ),
+    );
+
+    const taskMap = new Map(tasks.map((task) => [task.id, task]));
+    return created.map((item) => this.toResponse(item, taskMap));
+  }
+
+  async apply(userId: string, recommendationId: string) {
+    const recommendation = await this.prisma.recommendation.findFirst({ where: { id: recommendationId, userId }, include: { task: true } });
+    if (!recommendation) throw new ApiError('NOT_FOUND', 'Рекомендация не найдена');
+    if (recommendation.isApplied) throw new ApiError('CONFLICT', 'Рекомендация уже применена');
+
+    const payload = (recommendation.actionPayload ?? {}) as Prisma.JsonObject;
+    const mutations = Array.isArray(payload.mutations) ? (payload.mutations as unknown as ActionMutation[]) : [];
+    if (mutations.length === 0) throw new ApiError('VALIDATION_ERROR', 'Для рекомендации не найден набор изменений');
+
+    await this.scheduleService.saveSnapshot(userId, 'apply_recommendation');
+    await this.prisma.$transaction(async (tx) => {
+      for (const mutation of mutations) {
+        const startTime = new Date(mutation.startTime);
+        const endTime = new Date(mutation.endTime);
+        const scheduledMinutes = Math.max(15, Math.round((endTime.getTime() - startTime.getTime()) / 60000));
+
+        const existing = await tx.scheduleEntry.findFirst({ where: { id: mutation.scheduleEntryId, userId } });
+        if (existing) {
+          await tx.scheduleEntry.update({ where: { id: existing.id }, data: { startTime, endTime, source: 'recommendation' } });
+        } else {
+          await tx.scheduleEntry.create({
+            data: {
+              id: mutation.scheduleEntryId,
+              userId,
+              taskId: mutation.taskId,
+              entryType: EntryType.task,
+              startTime,
+              endTime,
+              status: 'planned',
+              source: 'recommendation',
+              isLocked: false,
+            },
+          });
+        }
+
+        await tx.task.updateMany({
+          where: { id: mutation.taskId, userId },
+          data: { preferredStart: startTime, durationMin: scheduledMinutes, scheduledMinutes, status: TaskStatus.scheduled },
+        });
+      }
+
+      await tx.recommendation.update({ where: { id: recommendation.id }, data: { isApplied: true, appliedAt: new Date() } });
+    });
+
+    const refreshed = await this.prisma.recommendation.findFirst({ where: { id: recommendationId, userId }, include: { task: true } });
+    const taskMap = new Map(refreshed?.task ? [[refreshed.task.id, refreshed.task]] : []);
+    return { recommendation: this.toResponse(refreshed!, taskMap), appliedMutations: mutations.length };
+  }
+
+  private buildMoveTaskRecommendations(
+    scheduledTaskEntries: ScheduledTaskEntry[],
+    entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
+    expandedBlocks: ExpandedBlock[],
+    tasks: ActiveTask[],
+    from: Date,
+    to: Date,
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ) {
+    const recommendations: RecommendationDraft[] = [];
+    const busyDays = [...summaryBefore.days.values()].filter((day) => day.loadIndex >= 75).sort((a, b) => b.loadIndex - a.loadIndex);
+    const freeDays = [...summaryBefore.days.values()].filter((day) => day.freeMinutes >= 60 && day.loadIndex <= 60).sort((a, b) => a.loadIndex - b.loadIndex);
+
+    for (const busyDay of busyDays) {
+      const candidateEntries = scheduledTaskEntries
+        .filter((entry) => this.toDayKey(entry.startTime) === busyDay.date)
+        .sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : b.durationMin - a.durationMin));
+
+      for (const candidate of candidateEntries) {
+        for (const freeDay of freeDays) {
+          if (freeDay.date === busyDay.date) continue;
+          const placement = this.findPlacementForDay(candidate, scheduledTaskEntries, expandedBlocks, freeDay.date, from, to);
+          if (!placement) continue;
+
+          const simulatedEntries = entries.map((entry) => entry.id === candidate.id ? { ...entry, startTime: placement.start, endTime: placement.end } : entry);
+          const after = this.buildSummary(simulatedEntries, expandedBlocks, tasks, from, to);
+
+          recommendations.push({
+            type: RecommendationType.move_task,
+            title: `Перенести "${candidate.title}" на ${this.formatHumanDay(freeDay.date)}`,
+            description: 'Задача уйдет с перегруженного дня в более свободный интервал без нарушения дедлайна.',
+            reason: `Сейчас ${this.formatHumanDay(busyDay.date)} имеет индекс ${busyDay.loadIndex}%, а ${this.formatHumanDay(freeDay.date)} загружен заметно меньше.`,
+            priority: 3,
+            targetDate: freeDay.date,
+            primaryTaskId: candidate.taskId,
+            impact: {
+              weekLoadBefore: summaryBefore.weekLoadIndex,
+              weekLoadAfter: after.weekLoadIndex,
+              primaryDayDate: busyDay.date,
+              primaryDayLoadBefore: busyDay.loadIndex,
+              primaryDayLoadAfter: after.days.get(busyDay.date)?.loadIndex ?? null,
+              secondaryDayDate: freeDay.date,
+              secondaryDayLoadBefore: freeDay.loadIndex,
+              secondaryDayLoadAfter: after.days.get(freeDay.date)?.loadIndex ?? null,
+              conflictsBefore: summaryBefore.unscheduledCount,
+              conflictsAfter: after.unscheduledCount,
+              movedMinutes: candidate.durationMin,
+              freedMinutes: candidate.durationMin,
+            },
+            actionPayload: { mutations: [{ scheduleEntryId: candidate.id, taskId: candidate.taskId, startTime: placement.start.toISOString(), endTime: placement.end.toISOString() }] },
+          });
+          break;
+        }
+        if (recommendations.length > 0) break;
+      }
+      if (recommendations.length >= 2) break;
+    }
+
+    return recommendations;
+  }
+
+  private buildBufferRecommendations(
+    scheduledTaskEntries: ScheduledTaskEntry[],
+    entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
+    expandedBlocks: ExpandedBlock[],
+    tasks: ActiveTask[],
+    from: Date,
+    to: Date,
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ) {
+    const recommendations: RecommendationDraft[] = [];
+    const tasksByDay = new Map<string, ScheduledTaskEntry[]>();
+    for (const entry of scheduledTaskEntries) {
+      const key = this.toDayKey(entry.startTime);
+      const bucket = tasksByDay.get(key) ?? [];
+      bucket.push(entry);
+      tasksByDay.set(key, bucket);
+    }
+
+    for (const [day, dayEntries] of tasksByDay.entries()) {
+      const sorted = [...dayEntries].sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+      for (let index = 1; index < sorted.length; index += 1) {
+        const previous = sorted[index - 1];
+        const current = sorted[index];
+        const gapMinutes = Math.round((current.startTime.getTime() - previous.endTime.getTime()) / 60000);
+        if (gapMinutes >= 15) continue;
+
+        const shiftedStart = new Date(previous.endTime.getTime() + 15 * 60000);
+        const shiftedEnd = new Date(shiftedStart.getTime() + current.durationMin * 60000);
+        if (!this.canPlaceShiftedEntry(current, shiftedStart, shiftedEnd, scheduledTaskEntries, expandedBlocks, from, to)) continue;
+
+        const simulatedEntries = entries.map((entry) => entry.id === current.id ? { ...entry, startTime: shiftedStart, endTime: shiftedEnd } : entry);
+        const after = this.buildSummary(simulatedEntries, expandedBlocks, tasks, from, to);
+        const dayBefore = summaryBefore.days.get(day);
+        const dayAfter = after.days.get(day);
+
+        recommendations.push({
+          type: RecommendationType.add_buffer,
+          title: `Добавить 15 мин буфера перед "${current.title}"`,
+          description: 'Между задачами появится короткая пауза, а план дня станет менее плотным.',
+          reason: `Сейчас между "${previous.title}" и "${current.title}" нет перерыва.`,
+          priority: 2,
+          targetDate: day,
+          primaryTaskId: current.taskId,
+          impact: {
+            weekLoadBefore: summaryBefore.weekLoadIndex,
+            weekLoadAfter: after.weekLoadIndex,
+            primaryDayDate: day,
+            primaryDayLoadBefore: dayBefore?.loadIndex ?? null,
+            primaryDayLoadAfter: dayAfter?.loadIndex ?? null,
+            secondaryDayDate: null,
+            secondaryDayLoadBefore: null,
+            secondaryDayLoadAfter: null,
+            conflictsBefore: summaryBefore.unscheduledCount,
+            conflictsAfter: after.unscheduledCount,
+            movedMinutes: 15,
+            freedMinutes: 0,
+          },
+          actionPayload: { mutations: [{ scheduleEntryId: current.id, taskId: current.taskId, startTime: shiftedStart.toISOString(), endTime: shiftedEnd.toISOString() }] },
+        });
+        break;
+      }
+      if (recommendations.length >= 2) break;
+    }
+
+    return recommendations;
+  }
+
+  private buildUnscheduledRecommendations(
+    tasks: ActiveTask[],
+    scheduledTaskEntries: ScheduledTaskEntry[],
+    entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
+    expandedBlocks: ExpandedBlock[],
+    from: Date,
+    to: Date,
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ) {
+    const scheduledTaskIds = new Set(scheduledTaskEntries.map((entry) => entry.taskId));
+    const unscheduled = tasks
+      .filter((task) => !scheduledTaskIds.has(task.id))
+      .sort((a, b) => {
+        if (!!a.deadline !== !!b.deadline) return a.deadline ? -1 : 1;
+        if (a.deadline && b.deadline && a.deadline.getTime() !== b.deadline.getTime()) return a.deadline.getTime() - b.deadline.getTime();
+        if (b.priority !== a.priority) return b.priority - a.priority;
+        return a.createdAt.getTime() - b.createdAt.getTime();
+      });
+
+    const recommendations: RecommendationDraft[] = [];
+    for (const task of unscheduled) {
+      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, from, to);
+      if (!placement) continue;
+
+      const fakeEntryId = randomUUID();
+      const simulatedEntries = [...entries, { id: fakeEntryId, taskId: task.id, entryType: EntryType.task, startTime: placement.start, endTime: placement.end }];
+      const after = this.buildSummary(simulatedEntries, expandedBlocks, tasks, from, to);
+      const targetDay = this.toDayKey(placement.start);
+
+      recommendations.push({
+        type: RecommendationType.reschedule_day,
+        title: `Встроить "${task.title}" в ${this.formatHumanDay(targetDay)}`,
+        description: 'Система нашла свободное окно для неразмещенной задачи без нарушения дедлайна.',
+        reason: 'Задача сейчас не попала в расписание. Предлагаем ближайший доступный интервал.',
+        priority: 3,
+        targetDate: targetDay,
+        primaryTaskId: task.id,
+        impact: {
+          weekLoadBefore: summaryBefore.weekLoadIndex,
+          weekLoadAfter: after.weekLoadIndex,
+          primaryDayDate: targetDay,
+          primaryDayLoadBefore: summaryBefore.days.get(targetDay)?.loadIndex ?? null,
+          primaryDayLoadAfter: after.days.get(targetDay)?.loadIndex ?? null,
+          secondaryDayDate: null,
+          secondaryDayLoadBefore: null,
+          secondaryDayLoadAfter: null,
+          conflictsBefore: summaryBefore.unscheduledCount,
+          conflictsAfter: after.unscheduledCount,
+          movedMinutes: task.durationMin,
+          freedMinutes: 0,
+        },
+        actionPayload: { mutations: [{ scheduleEntryId: fakeEntryId, taskId: task.id, startTime: placement.start.toISOString(), endTime: placement.end.toISOString() }] },
+      });
+      break;
+    }
+
+    return recommendations;
+  }
+
+  private findPlacementForDay(task: ScheduledTaskEntry, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], dayKey: string, from: Date, to: Date) {
+    const dayStart = new Date(`${dayKey}T00:00:00`);
+    const dayEnd = new Date(`${dayKey}T23:59:59.999`);
+    const rangeStart = dayStart < from ? from : dayStart;
+    const rangeEnd = dayEnd > to ? to : dayEnd;
+    const availability = this.buildAvailabilityWindows(expandedBlocks, rangeStart, rangeEnd);
+    const otherTaskIntervals = scheduledTaskEntries.filter((entry) => entry.id !== task.id).map((entry) => ({ start: entry.startTime, end: entry.endTime }));
+    const earliestStart = task.preferredStart && task.preferredStart > rangeStart ? task.preferredStart : rangeStart;
+    const latestFinish = task.deadline && task.deadline < rangeEnd ? task.deadline : rangeEnd;
+    const taskDuration = this.ceilToSlot(task.durationMin);
+
+    for (const window of availability) {
+      let cursor = this.roundUpToSlot(window.start > earliestStart ? window.start : earliestStart);
+      const windowEnd = latestFinish < window.end ? latestFinish : window.end;
+      while (cursor.getTime() + taskDuration * 60000 <= windowEnd.getTime()) {
+        const candidateEnd = new Date(cursor.getTime() + taskDuration * 60000);
+        const collides = otherTaskIntervals.some((interval) => candidateEnd > interval.start && cursor < interval.end);
+        if (!collides) return { start: cursor, end: candidateEnd };
+        cursor = new Date(cursor.getTime() + SLOT_MINUTES * 60000);
+      }
+    }
+
+    return null;
+  }
+
+  private canPlaceShiftedEntry(task: ScheduledTaskEntry, shiftedStart: Date, shiftedEnd: Date, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], from: Date, to: Date) {
+    if (shiftedStart < from || shiftedEnd > to) return false;
+    if (task.deadline && shiftedEnd > task.deadline) return false;
+    const availability = this.buildAvailabilityWindows(expandedBlocks, from, to);
+    const fitsWindow = availability.some((interval) => shiftedStart >= interval.start && shiftedEnd <= interval.end);
+    if (!fitsWindow) return false;
+    return !scheduledTaskEntries.filter((entry) => entry.id !== task.id).some((entry) => shiftedEnd > entry.startTime && shiftedStart < entry.endTime);
+  }
+
+  private findFirstPlacement(task: ActiveTask, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], from: Date, to: Date) {
+    const availability = this.buildAvailabilityWindows(expandedBlocks, from, to);
+    const earliestStart = task.preferredStart && task.preferredStart > from ? task.preferredStart : from;
+    const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
+    const taskDuration = this.ceilToSlot(task.durationMin);
+    const busyIntervals = this.normalizeIntervals(scheduledTaskEntries.map((entry) => ({ start: entry.startTime, end: entry.endTime })));
+
+    for (const window of availability) {
+      let cursor = this.roundUpToSlot(window.start > earliestStart ? window.start : earliestStart);
+      const windowEnd = latestFinish < window.end ? latestFinish : window.end;
+      while (cursor.getTime() + taskDuration * 60000 <= windowEnd.getTime()) {
+        const candidateEnd = new Date(cursor.getTime() + taskDuration * 60000);
+        const collides = busyIntervals.some((interval) => candidateEnd > interval.start && cursor < interval.end);
+        if (!collides) return { start: cursor, end: candidateEnd };
+        cursor = new Date(cursor.getTime() + SLOT_MINUTES * 60000);
+      }
+    }
+
+    return null;
+  }
+
+  private buildAvailabilityWindows(blocks: ExpandedBlock[], from: Date, to: Date) {
+    const personalBlocks = blocks.filter((block) => block.type === TimeBlockType.personal && block.end >= from && block.start <= to).map((block) => ({ start: block.start < from ? from : block.start, end: block.end > to ? to : block.end }));
+    if (personalBlocks.length > 0) return this.normalizeIntervals(personalBlocks);
+
+    const busyBlocks = this.normalizeIntervals(blocks.filter((block) => block.type !== TimeBlockType.personal && block.end >= from && block.start <= to).map((block) => ({ start: block.start < from ? from : block.start, end: block.end > to ? to : block.end })));
+    return this.subtractIntervals([{ start: from, end: to }], busyBlocks);
+  }
+
+  private buildSummary(entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>, expandedBlocks: ExpandedBlock[], tasks: ActiveTask[], from: Date, to: Date) {
+    const occupiedTypes = new Set<TimeBlockType>([TimeBlockType.work, TimeBlockType.study, TimeBlockType.meeting, TimeBlockType.sport, TimeBlockType.other]);
+    const totalMinutes = Math.max(0, Math.round((to.getTime() - from.getTime()) / 60000));
+    const sleepMinutes = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => ({ start: block.start, end: block.end }))));
+    const occupiedMinutes = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => occupiedTypes.has(block.type)).map((block) => ({ start: block.start, end: block.end }))));
+    const taskMinutes = this.sumIntervals(this.normalizeIntervals(entries.filter((entry) => entry.entryType === EntryType.task).map((entry) => ({ start: entry.startTime, end: entry.endTime }))));
+    const days = new Map<string, { date: string; loadIndex: number; freeMinutes: number; taskMinutes: number }>();
+
+    for (const dayKey of this.listDayKeysBetween(from, to)) {
+      const dayStart = new Date(`${dayKey}T00:00:00`);
+      const dayEnd = new Date(`${dayKey}T23:59:59.999`);
+      const daySleep = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
+      const dayOccupied = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => occupiedTypes.has(block.type)).map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
+      const dayTasks = this.sumIntervals(this.normalizeIntervals(entries.filter((entry) => entry.entryType === EntryType.task).map((entry) => this.clipToRange(entry.startTime, entry.endTime, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
+      const dayTotal = 24 * 60;
+      const loadIndex = Number((((daySleep + dayOccupied + dayTasks) / dayTotal) * 100).toFixed(2));
+      days.set(dayKey, { date: dayKey, loadIndex, freeMinutes: Math.max(0, dayTotal - daySleep - dayOccupied - dayTasks), taskMinutes: dayTasks });
+    }
+
+    const scheduledTaskIds = new Set(entries.filter((entry) => entry.entryType === EntryType.task && entry.taskId).map((entry) => entry.taskId!));
+    return {
+      weekLoadIndex: totalMinutes === 0 ? 0 : Number((((sleepMinutes + occupiedMinutes + taskMinutes) / totalMinutes) * 100).toFixed(2)),
+      days,
+      unscheduledCount: tasks.filter((task) => !scheduledTaskIds.has(task.id)).length,
+    };
+  }
+
+  private toResponse(recommendation: Prisma.RecommendationGetPayload<{ include: { task: true } }>, taskMap: Map<string, { id: string; title: string; priority: number; durationMin: number; preferredStart: Date | null }>) {
+    const impact = (recommendation.impact ?? {}) as Prisma.JsonObject;
+    const payload = (recommendation.actionPayload ?? {}) as Prisma.JsonObject;
+    const mutations = Array.isArray(payload.mutations) ? (payload.mutations as unknown as ActionMutation[]) : [];
+    const affectedTasks = mutations.map((mutation) => {
+      const task = taskMap.get(mutation.taskId) ?? recommendation.task;
+      if (!task) return null;
+      return { taskId: task.id, title: task.title, priority: task.priority, durationMin: task.durationMin, currentStart: mutation.startTime ?? task.preferredStart?.toISOString() ?? null, currentEnd: mutation.endTime ?? null };
+    }).filter((item): item is NonNullable<typeof item> => !!item);
+
+    return {
+      id: recommendation.id,
+      type: recommendation.type,
+      title: recommendation.title,
+      description: recommendation.description,
+      reason: recommendation.reason,
+      priority: recommendation.priority,
+      targetDate: recommendation.targetDate ? recommendation.targetDate.toISOString() : null,
+      isApplied: recommendation.isApplied,
+      createdAt: recommendation.createdAt.toISOString(),
+      appliedAt: recommendation.appliedAt ? recommendation.appliedAt.toISOString() : null,
+      impact: {
+        weekLoadBefore: Number(impact.weekLoadBefore ?? 0),
+        weekLoadAfter: Number(impact.weekLoadAfter ?? 0),
+        primaryDayDate: (impact.primaryDayDate as string | null) ?? null,
+        primaryDayLoadBefore: impact.primaryDayLoadBefore === null || impact.primaryDayLoadBefore === undefined ? null : Number(impact.primaryDayLoadBefore),
+        primaryDayLoadAfter: impact.primaryDayLoadAfter === null || impact.primaryDayLoadAfter === undefined ? null : Number(impact.primaryDayLoadAfter),
+        secondaryDayDate: (impact.secondaryDayDate as string | null) ?? null,
+        secondaryDayLoadBefore: impact.secondaryDayLoadBefore === null || impact.secondaryDayLoadBefore === undefined ? null : Number(impact.secondaryDayLoadBefore),
+        secondaryDayLoadAfter: impact.secondaryDayLoadAfter === null || impact.secondaryDayLoadAfter === undefined ? null : Number(impact.secondaryDayLoadAfter),
+        conflictsBefore: Number(impact.conflictsBefore ?? 0),
+        conflictsAfter: Number(impact.conflictsAfter ?? 0),
+        movedMinutes: Number(impact.movedMinutes ?? 0),
+        freedMinutes: Number(impact.freedMinutes ?? 0),
+      },
+      affectedTasks,
+    };
+  }
+
+  private expandBlocks(timeBlocks: Array<{ id: string; title: string; type: TimeBlockType; startTime: Date; endTime: Date; repeatRule: string | null }>, from: Date, to: Date) {
+    const result: ExpandedBlock[] = [];
+    for (const block of timeBlocks) {
+      const occurrences = this.expandOccurrences(block.startTime, block.endTime, block.repeatRule, from, to);
+      for (const occurrence of occurrences) {
+        result.push({ id: block.id, title: block.title, type: block.type, start: occurrence.start, end: occurrence.end });
+      }
+    }
+    return result.sort((left, right) => left.start.getTime() - right.start.getTime());
+  }
+
+  private expandOccurrences(startTime: Date, endTime: Date, repeatRule: string | null, from: Date, to: Date) {
+    if (!repeatRule) return endTime >= from && startTime <= to ? [{ start: startTime, end: endTime }] : [];
+
+    const durationMs = endTime.getTime() - startTime.getTime();
+    const freq = this.extractRuleValue(repeatRule, 'FREQ');
+    const byDay = this.extractRuleValue(repeatRule, 'BYDAY');
+    const occurrences: Interval[] = [];
+
+    if (freq === 'DAILY') {
+      const cursor = new Date(startTime);
+      while (cursor <= to) {
+        const occurrenceEnd = new Date(cursor.getTime() + durationMs);
+        if (occurrenceEnd >= from && cursor <= to) occurrences.push({ start: new Date(cursor), end: occurrenceEnd });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      return occurrences;
+    }
+
+    if (freq === 'WEEKLY') {
+      const allowedDays = new Set((byDay ?? '').split(',').filter(Boolean));
+      const cursor = new Date(from);
+      cursor.setHours(startTime.getHours(), startTime.getMinutes(), startTime.getSeconds(), startTime.getMilliseconds());
+      while (cursor <= to) {
+        const weekday = this.toByDay(cursor);
+        if (allowedDays.size === 0 ? weekday === this.toByDay(startTime) : allowedDays.has(weekday)) {
+          const occurrenceEnd = new Date(cursor.getTime() + durationMs);
+          if (occurrenceEnd >= from && cursor <= to) occurrences.push({ start: new Date(cursor), end: occurrenceEnd });
+        }
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      return occurrences;
+    }
+
+    return endTime >= from && startTime <= to ? [{ start: startTime, end: endTime }] : [];
+  }
+
+  private extractRuleValue(rule: string, key: string) {
+    const match = rule.split(';').find((part) => part.startsWith(`${key}=`));
+    return match ? match.slice(key.length + 1) : null;
+  }
+
+  private toByDay(date: Date) {
+    return ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][date.getDay()];
+  }
+
+  private normalizeIntervals(intervals: Interval[]) {
+    const sorted = [...intervals].filter((interval) => interval.start < interval.end).sort((left, right) => left.start.getTime() - right.start.getTime());
+    if (sorted.length === 0) return [];
+    const merged: Interval[] = [sorted[0]];
+    for (const interval of sorted.slice(1)) {
+      const last = merged[merged.length - 1];
+      if (interval.start <= last.end) {
+        if (interval.end > last.end) last.end = interval.end;
+      } else {
+        merged.push({ start: interval.start, end: interval.end });
+      }
+    }
+    return merged;
+  }
+
+  private subtractIntervals(base: Interval[], occupied: Interval[]) {
+    let result = [...base];
+    for (const busy of occupied) {
+      const next: Interval[] = [];
+      for (const interval of result) {
+        if (busy.end <= interval.start || busy.start >= interval.end) {
+          next.push(interval);
+          continue;
+        }
+        if (busy.start > interval.start) next.push({ start: interval.start, end: busy.start });
+        if (busy.end < interval.end) next.push({ start: busy.end, end: interval.end });
+      }
+      result = next;
+    }
+    return result.filter((interval) => interval.start < interval.end);
+  }
+
+  private clipToRange(start: Date, end: Date, rangeStart: Date, rangeEnd: Date) {
+    if (end <= rangeStart || start >= rangeEnd) return null;
+    return { start: start < rangeStart ? rangeStart : start, end: end > rangeEnd ? rangeEnd : end };
+  }
+
+  private sumIntervals(intervals: Interval[]) {
+    return intervals.reduce((sum, interval) => sum + Math.round((interval.end.getTime() - interval.start.getTime()) / 60000), 0);
+  }
+
+  private listDayKeysBetween(from: Date, to: Date) {
+    const cursor = new Date(from);
+    cursor.setHours(0, 0, 0, 0);
+    const end = new Date(to);
+    end.setHours(0, 0, 0, 0);
+    const result: string[] = [];
+    while (cursor <= end) {
+      result.push(this.toDayKey(cursor));
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    return result;
+  }
+
+  private toDayKey(date: Date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  private roundUpToSlot(date: Date) {
+    const rounded = new Date(date);
+    rounded.setSeconds(0, 0);
+    const minutes = rounded.getMinutes();
+    const mod = minutes % SLOT_MINUTES;
+    if (mod !== 0) rounded.setMinutes(minutes + (SLOT_MINUTES - mod));
+    return rounded;
+  }
+
+  private ceilToSlot(minutes: number) {
+    return Math.max(SLOT_MINUTES, Math.ceil(minutes / SLOT_MINUTES) * SLOT_MINUTES);
+  }
+
+  private formatHumanDay(dayKey: string) {
+    return new Date(`${dayKey}T12:00:00`).toLocaleDateString('ru-RU', { weekday: 'long', day: '2-digit', month: '2-digit' });
+  }
+}

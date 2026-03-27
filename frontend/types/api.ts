@@ -148,3 +148,51 @@ export type WeeklyAnalytics = {
   pie: AnalyticsPieSegment[];
   days: AnalyticsDayBreakdown[];
 };
+
+export type RecommendationImpact = {
+  weekLoadBefore: number;
+  weekLoadAfter: number;
+  primaryDayDate: string | null;
+  primaryDayLoadBefore: number | null;
+  primaryDayLoadAfter: number | null;
+  secondaryDayDate: string | null;
+  secondaryDayLoadBefore: number | null;
+  secondaryDayLoadAfter: number | null;
+  conflictsBefore: number;
+  conflictsAfter: number;
+  movedMinutes: number;
+  freedMinutes: number;
+};
+
+export type RecommendationTaskPreview = {
+  taskId: string;
+  title: string;
+  priority: number;
+  durationMin: number;
+  currentStart: string | null;
+  currentEnd: string | null;
+};
+
+export type Recommendation = {
+  id: string;
+  type: string;
+  title: string;
+  description: string;
+  reason: string | null;
+  priority: number;
+  targetDate: string | null;
+  isApplied: boolean;
+  createdAt: string;
+  appliedAt: string | null;
+  impact: RecommendationImpact;
+  affectedTasks: RecommendationTaskPreview[];
+};
+
+export type RecommendationListResponse = {
+  items: Recommendation[];
+};
+
+export type RecommendationApplyResponse = {
+  recommendation: Recommendation;
+  appliedMutations: number;
+};

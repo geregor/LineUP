@@ -1,30 +1,207 @@
 .page {
   display: flex;
   flex-direction: column;
+  gap: 20px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 16px;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  min-width: min(560px, 100%);
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  input,
+  button {
+    height: 48px;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    padding: 0 14px;
+    background: #fff;
+  }
+
+  button {
+    border-color: #111;
+    background: #111;
+    color: #fff;
+    cursor: pointer;
+    align-self: end;
+  }
+}
+
+.muted {
+  color: var(--muted);
+  max-width: 720px;
+}
+
+.error,
+.message,
+.empty,
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.error,
+.message,
+.empty {
+  padding: 16px;
+}
+
+.error {
+  border-color: #ff9d9d;
+  color: #7a1c1c;
+  background: #fff3f3;
+}
+
+.message {
+  border-color: #bde2c4;
+  color: #245631;
+  background: #f4fff6;
 }
 
 .list {
   display: grid;
-  gap: 12px;
+  gap: 16px;
 }
 
 .card {
+  padding: 18px;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cardTop {
+  display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 14px;
+  gap: 16px;
+
+  h2 {
+    margin: 10px 0 8px;
+  }
+
+  p {
+    margin: 0;
+  }
 
   button {
+    min-width: 140px;
     border: 1px solid #111;
     background: #111;
     color: #fff;
-    border-radius: 10px;
-    padding: 8px 12px;
+    border-radius: 14px;
+    padding: 12px 16px;
     cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.badge,
+.badgeApplied {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #f4f4f4;
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.badgeApplied {
+  background: #edf9ef;
+  color: #21582d;
+  border-color: #b8e1c0;
+}
+
+.reason {
+  margin-top: 10px !important;
+  color: var(--muted);
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.metric,
+.affectedItem {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+  background: #fff;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  span {
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  strong {
+    font-size: 18px;
+  }
+}
+
+.affected {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.affectedList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.affectedItem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+
+  strong {
+    color: #111;
+  }
+}
+
+@media (max-width: 1100px) {
+  .header,
+  .cardTop {
+    flex-direction: column;
+  }
+
+  .controls,
+  .metrics {
+    grid-template-columns: 1fr;
+    min-width: 0;
   }
 }

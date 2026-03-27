@@ -8,6 +8,7 @@ import { UsersModule } from '../users/users.module';
 import { ScheduleModule } from '../schedule/schedule.module';
 import { AnalyticsModule } from '../analytics/analytics.module';
 import { GoogleCalendarModule } from '../google-calendar/google-calendar.module';
+import { RecommendationsModule } from '../recommendations/recommendations.module';
 import { AppController } from './app.controller';
 
 @Module({
@@ -21,6 +22,7 @@ import { AppController } from './app.controller';
     TimeBlocksModule,
     ScheduleModule,
     AnalyticsModule,
+    RecommendationsModule,
     GoogleCalendarModule,
   ],
 })

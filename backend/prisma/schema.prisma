@@ -276,6 +276,9 @@ model Recommendation {
   description String             @db.Text
   reason      String?            @db.Text
   priority    Int                @default(3) @db.SmallInt
+  targetDate  DateTime?          @map("target_date")
+  impact      Json?              @db.Json
+  actionPayload Json?            @map("action_payload") @db.Json
   isApplied   Boolean            @default(false) @map("is_applied")
   createdAt   DateTime           @default(now()) @map("created_at")
   appliedAt   DateTime?          @map("applied_at")

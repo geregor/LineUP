@@ -8,6 +8,7 @@ import { TimeBlocksApi } from '@/lib/api/time-blocks-api';
 import { ScheduleApi } from '@/lib/api/schedule-api';
 import { AnalyticsApi } from '@/lib/api/analytics-api';
 import { GoogleCalendarApi } from '@/lib/api/google-calendar-api';
+import { RecommendationsApi } from '@/lib/api/recommendations-api';
 
 export function useApiFactory() {
   const client = new HttpClient(AuthStore.getAccessToken());
@@ -17,6 +18,7 @@ export function useApiFactory() {
     timeBlocksApi: new TimeBlocksApi(client),
     scheduleApi: new ScheduleApi(client),
     analyticsApi: new AnalyticsApi(client),
+    recommendationsApi: new RecommendationsApi(client),
     googleCalendarApi: new GoogleCalendarApi(client),
   };
 }
