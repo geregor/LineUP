@@ -1,41 +1,441 @@
+/* ─── Page shell ─────────────────────────────────────── */
 .page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+/* ─── Sticky top bar ──────────────────────────────────── */
+.topBar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 56px;
+  padding: 0 24px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.topBarTitle {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.spacer { flex: 1; }
+
+.logoutBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  background: #fff;
+  color: var(--text-sec);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 150ms, color 150ms;
+
+  &:hover {
+    border-color: var(--error);
+    color: var(--error);
+  }
+}
+
+/* ─── Content ─────────────────────────────────────────── */
+.content {
+  flex: 1;
+  padding: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+/* ─── Work hours card ─────────────────────────────────── */
+.workHoursCard {
+  gap: 12px;
+}
+
+.unsavedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: #FFFBEB;
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--warning);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 200ms ease, visibility 200ms ease;
+}
+
+.unsavedBadgeVisible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.unsavedDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  flex-shrink: 0;
+  animation: lineup-pulse 1.5s ease-in-out infinite;
+}
+
+.workHoursHint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-sec);
+  line-height: 1.5;
+}
+
+.workHoursRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.workHoursField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workHoursLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-sec);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.workHoursInput {
+  height: 40px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text);
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 150ms;
+  width: 120px;
+  text-align: center;
+
+  &:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+}
+
+.workHoursSep {
+  font-size: 18px;
+  color: var(--text-muted);
+  padding-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.workHoursHintChip {
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  background: var(--primary-tint);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+/* ─── Notification row ────────────────────────────────── */
+.notifRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.notifToggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  height: 40px;
+}
+
+.notifCheckbox {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.notifToggleLabel {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.notifActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.testBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 16px;
+  background: #fff;
+  color: var(--primary);
+  border: 1.5px solid rgba(99, 102, 241, 0.4);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 150ms, background 150ms;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    border-color: var(--primary);
+    background: var(--primary-tint);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+.notifSelect {
+  height: 40px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text);
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 150ms;
+
+  &:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+}
+
+/* ─── Card ────────────────────────────────────────────── */
+.card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
-  max-width: 520px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-
-  button {
-    border: 1px solid #111;
-    background: #111;
-    color: #fff;
-    border-radius: 10px;
-    padding: 8px 12px;
-    cursor: pointer;
-  }
+.cardTitle {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
 }
 
+.cardTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* ─── User info ───────────────────────────────────────── */
+.userRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--primary-tint);
+  color: var(--primary);
+  font-size: 20px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+.userName {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.userEmail {
+  font-size: 13px;
+  color: var(--text-sec);
+  margin-top: 2px;
+}
+
+.divider {
+  height: 1px;
+  background: var(--border);
+  margin: 0 -4px;
+}
+
+/* ─── Info rows ───────────────────────────────────────── */
+.infoRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.infoLabel {
+  font-size: 13px;
+  color: var(--text-sec);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.infoValue {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  text-align: right;
+  word-break: break-all;
+}
+
+/* ─── Status chips ────────────────────────────────────── */
+.statusOn {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--success);
+}
+
+.statusOff {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sec);
+}
+
+/* ─── Calendar hint ───────────────────────────────────── */
+.calendarHint {
+  font-size: 13px;
+  color: var(--text-sec);
+  line-height: 1.5;
+}
+
+/* ─── Actions ─────────────────────────────────────────── */
 .actions {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
 }
 
-.secondary {
-  background: #fff !important;
-  color: #111 !important;
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  background: var(--text);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 150ms;
+
+  &:disabled { opacity: 0.55; cursor: not-allowed; }
+  &:hover:not(:disabled) { opacity: 0.85; }
 }
 
-.message {
-  margin: 0;
-  color: var(--muted);
+.dangerBtn {
+  height: 40px;
+  padding: 0 18px;
+  background: #fff;
+  color: var(--error);
+  border: 1.5px solid rgba(229, 62, 62, 0.4);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 150ms, background 150ms;
+
+  &:hover {
+    background: #FFF5F5;
+    border-color: var(--error);
+  }
+}
+
+/* ─── Banners ─────────────────────────────────────────── */
+.errorBanner {
+  padding: 10px 14px;
+  border: 1px solid rgba(229, 62, 62, 0.3);
+  border-radius: 10px;
+  background: #FFF5F5;
+  color: var(--error);
+  font-size: 13px;
+}
+
+.successBanner {
+  padding: 10px 14px;
+  border: 1px solid rgba(56, 161, 105, 0.3);
+  border-radius: 10px;
+  background: #ECFDF5;
+  color: var(--success);
+  font-size: 13px;
+}
+
+/* ─── Responsive ──────────────────────────────────────── */
+@media (max-width: 900px) {
+  .content {
+    padding: 16px;
+  }
+
+  .grid {
+    grid-template-columns: 1fr;
+  }
 }

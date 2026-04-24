@@ -7,6 +7,7 @@ export function toUserResponse(user: User) {
     name: user.name,
     timezone: user.timezone,
     notificationsEnabled: user.notificationsEnabled,
+    notificationHoursBefore: user.notificationHoursBefore,
     preferredDayStart: user.preferredDayStart ? formatTime(user.preferredDayStart) : null,
     preferredDayEnd: user.preferredDayEnd ? formatTime(user.preferredDayEnd) : null,
     createdAt: user.createdAt.toISOString(),

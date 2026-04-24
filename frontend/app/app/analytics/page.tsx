@@ -13,6 +13,7 @@ import {
 } from 'chart.js';
 import { Bar, Doughnut, Line } from 'react-chartjs-2';
 import { useEffect, useMemo, useState } from 'react';
+import { Sk } from '@/components/ui/Skeleton';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useApiFactory } from '@/hooks/use-api-factory';
 import { AnalyticsUseCase } from '@/use-cases/analytics-use-case';
@@ -21,19 +22,40 @@ import styles from './page.module.scss';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, ArcElement, BarElement);
 
+type WeekPreset = 'this' | 'last' | '4weeks';
+
+/* ─── Helpers ─────────────────────────────────────────── */
+
+function getWeekRange(offsetWeeks: number): [Date, Date] {
+  const now = new Date();
+  const day = now.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  const mon = new Date(now);
+  mon.setDate(now.getDate() + diff + offsetWeeks * 7);
+  mon.setHours(0, 0, 0, 0);
+  const sun = new Date(mon);
+  sun.setDate(mon.getDate() + 6);
+  sun.setHours(23, 59, 59, 999);
+  return [mon, sun];
+}
+
+function toDateInputValue(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function weekShortLabel(from: Date): string {
+  const to = new Date(from);
+  to.setDate(to.getDate() + 6);
+  const fmt = (d: Date) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return `${fmt(from)}–${fmt(to)}`;
+}
+
 function formatMinutes(totalMinutes: number) {
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (hours === 0) return `${minutes} мин`;
   if (minutes === 0) return `${hours} ч`;
   return `${hours} ч ${minutes} мин`;
-}
-
-function toDateInputValue(value: Date) {
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, '0');
-  const day = String(value.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
 }
 
 function formatBusiestDayLabel(value: string) {
@@ -45,52 +67,82 @@ function formatBusiestDayLabel(value: string) {
   return `${normalizedWeekday} (${day}.${month})`;
 }
 
+function loadColor(n: number) {
+  return n < 60 ? 'var(--success)' : n <= 80 ? 'var(--warning)' : 'var(--error)';
+}
+function loadBg(n: number) {
+  return n < 60 ? '#ECFDF5' : n <= 80 ? '#FFFBEB' : '#FFF5F5';
+}
+
+function deltaSign(n: number) {
+  return n > 0 ? '+' : '';
+}
+
+/* ─── Page ────────────────────────────────────────────── */
+
 export default function AnalyticsPage() {
   const authorized = useAuthGuard();
   const { analyticsApi } = useApiFactory();
   const useCase = useMemo(() => new AnalyticsUseCase(analyticsApi), [analyticsApi]);
 
-  const initialFrom = useMemo(() => {
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    return toDateInputValue(now);
-  }, []);
-  const initialTo = useMemo(() => {
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    now.setDate(now.getDate() + 6);
-    return toDateInputValue(now);
-  }, []);
+  const [mon, sun] = useMemo(() => getWeekRange(0), []);
+  const [fromDate, setFromDate] = useState(toDateInputValue(mon));
+  const [toDate, setToDate] = useState(toDateInputValue(sun));
+  const [preset, setPreset] = useState<WeekPreset>('this');
 
-  const [fromDate, setFromDate] = useState(initialFrom);
-  const [toDate, setToDate] = useState(initialTo);
   const [analytics, setAnalytics] = useState<WeeklyAnalytics | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [trendWeeks, setTrendWeeks] = useState<WeeklyAnalytics[] | null>(null);
+  const [trendLoading, setTrendLoading] = useState(false);
+
   const [structureChartMode, setStructureChartMode] = useState<'doughnut' | 'linear'>('doughnut');
 
+  function applyPreset(p: WeekPreset) {
+    setPreset(p);
+    const offset = p === 'last' ? -1 : 0;
+    const [from, to] = getWeekRange(offset);
+    setFromDate(toDateInputValue(from));
+    setToDate(toDateInputValue(to));
+  }
+
+  // Load single-week analytics
   useEffect(() => {
     if (!authorized || !fromDate || !toDate) return;
-
+    setLoading(true);
+    setError(null);
     void useCase
       .getWeeklySummary(new Date(`${fromDate}T00:00:00`).toISOString(), new Date(`${toDate}T23:59:59`).toISOString())
-      .then((response) => {
-        setAnalytics(response);
-        setError(null);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Не удалось загрузить аналитику.'));
+      .then(setAnalytics)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Не удалось загрузить аналитику.'))
+      .finally(() => setLoading(false));
   }, [authorized, fromDate, toDate, useCase]);
+
+  // Load 4-week trend data
+  useEffect(() => {
+    if (!authorized || preset !== '4weeks') {
+      if (preset !== '4weeks') setTrendWeeks(null);
+      return;
+    }
+    setTrendLoading(true);
+    const requests = [-3, -2, -1, 0].map((offset) => {
+      const [from, to] = getWeekRange(offset);
+      return useCase.getWeeklySummary(from.toISOString(), to.toISOString());
+    });
+    void Promise.all(requests)
+      .then(setTrendWeeks)
+      .catch(() => setTrendWeeks(null))
+      .finally(() => setTrendLoading(false));
+  }, [authorized, preset, useCase]);
+
+  /* ─── Chart data ─────────────────────────────────────── */
 
   const doughnutData = useMemo(() => {
     if (!analytics) return null;
     return {
-      labels: analytics.pie.map((segment) => segment.label),
-      datasets: [
-        {
-          data: analytics.pie.map((segment) => segment.minutes),
-          backgroundColor: analytics.pie.map((segment) => segment.color),
-          borderWidth: 0,
-        },
-      ],
+      labels: analytics.pie.map((s) => s.label),
+      datasets: [{ data: analytics.pie.map((s) => s.minutes), backgroundColor: analytics.pie.map((s) => s.color), borderWidth: 0 }],
     };
   }, [analytics]);
 
@@ -98,10 +150,10 @@ export default function AnalyticsPage() {
     if (!analytics) return null;
     return {
       labels: ['Неделя'],
-      datasets: analytics.pie.map((segment) => ({
-        label: segment.label,
-        data: [segment.minutes],
-        backgroundColor: segment.color,
+      datasets: analytics.pie.map((s) => ({
+        label: s.label,
+        data: [s.minutes],
+        backgroundColor: s.color,
         borderWidth: 0,
         borderRadius: 10,
         barThickness: 22,
@@ -113,217 +165,382 @@ export default function AnalyticsPage() {
   const lineData = useMemo(() => {
     if (!analytics) return null;
     return {
-      labels: analytics.days.map((day) => `${day.weekday}, ${day.date.slice(8, 10)}.${day.date.slice(5, 7)}`),
-      datasets: [
-        {
-          label: 'Индекс загрузки',
-          data: analytics.days.map((day) => day.loadIndex),
-          borderColor: '#111111',
-          backgroundColor: '#111111',
-          tension: 0.35,
-          pointRadius: 3,
-          pointHoverRadius: 7,
-          pointHitRadius: 18,
-        },
-      ],
+      labels: analytics.days.map((d) => `${d.weekday}, ${d.date.slice(8, 10)}.${d.date.slice(5, 7)}`),
+      datasets: [{
+        label: 'Индекс загрузки',
+        data: analytics.days.map((d) => d.loadIndex),
+        borderColor: '#111111',
+        backgroundColor: '#111111',
+        tension: 0.35,
+        pointRadius: 3,
+        pointHoverRadius: 7,
+        pointHitRadius: 18,
+      }],
     };
   }, [analytics]);
 
-  const lineOptions = useMemo(
-    () => ({
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        y: {
-          min: 0,
-          max: 100,
-          ticks: {
-            stepSize: 10,
-          },
-        },
-      },
-    }),
-    [],
-  );
+  const trendBarData = useMemo(() => {
+    if (!trendWeeks) return null;
+    return {
+      labels: trendWeeks.map((w) => weekShortLabel(new Date(w.from))),
+      datasets: [{
+        label: 'Загрузка %',
+        data: trendWeeks.map((w) => w.loadIndex),
+        backgroundColor: trendWeeks.map((w) => loadBg(w.loadIndex)),
+        borderColor: trendWeeks.map((w) => loadColor(w.loadIndex)),
+        borderWidth: 2,
+        borderRadius: 10,
+        barThickness: 44,
+      }],
+    };
+  }, [trendWeeks]);
 
-  const doughnutOptions = useMemo(
-    () => ({
-      responsive: true,
-      maintainAspectRatio: false,
-      cutout: '48%',
-    }),
-    [],
-  );
+  /* ─── Chart options ──────────────────────────────────── */
 
-  const structureBarOptions = useMemo(
-    () => ({
-      responsive: true,
-      maintainAspectRatio: false,
-      indexAxis: 'y' as const,
-      plugins: {
-        legend: {
-          position: 'top' as const,
-        },
+  const lineOptions = useMemo(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    scales: { y: { min: 0, max: 100, ticks: { stepSize: 10 } } },
+  }), []);
+
+  const doughnutOptions = useMemo(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    cutout: '62%',
+    plugins: { legend: { display: false } },
+  }), []);
+
+  const structureBarOptions = useMemo(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    indexAxis: 'y' as const,
+    plugins: { legend: { display: false } },
+    scales: {
+      x: {
+        stacked: true,
+        min: 0,
+        max: analytics?.totalMinutes ?? undefined,
+        grid: { display: false },
+        ticks: { callback: (v: string | number) => `${Math.round(Number(v) / 60)} ч` },
       },
-      scales: {
-        x: {
-          stacked: true,
-          min: 0,
-          max: analytics?.totalMinutes ?? undefined,
-          grid: {
-            display: false,
-          },
-          ticks: {
-            callback: (value: string | number) => `${Math.round(Number(value) / 60)} ч`,
-          },
-        },
-        y: {
-          stacked: true,
-          grid: {
-            display: false,
-          },
-        },
-      },
-    }),
-    [analytics?.totalMinutes],
-  );
+      y: { stacked: true, grid: { display: false } },
+    },
+  }), [analytics?.totalMinutes]);
+
+  const trendBarOptions = useMemo(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false } },
+    scales: {
+      y: { min: 0, max: 100, ticks: { callback: (v: string | number) => `${v}%` }, grid: { color: '#F3F4F6' } },
+      x: { grid: { display: false } },
+    },
+  }), []);
+
+  const totalMinutes = analytics?.totalMinutes ?? 0;
+
+  /* ─── Trend deltas ───────────────────────────────────── */
+  const currentWeek = trendWeeks?.[3] ?? null;
+  const prevWeek = trendWeeks?.[2] ?? null;
+
+  const deltas = currentWeek && prevWeek ? {
+    load: Number((currentWeek.loadIndex - prevWeek.loadIndex).toFixed(1)),
+    task: currentWeek.taskMinutes - prevWeek.taskMinutes,
+    free: currentWeek.freeMinutes - prevWeek.freeMinutes,
+  } : null;
+
+  /* ─── Render ─────────────────────────────────────────── */
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
-          <h1>Аналитика</h1>
-          <p className={styles.muted}>
-            Недельная сводка строится по текущему расписанию, временным блокам и размещенным задачам.
-          </p>
+      {/* ── Sticky top bar ── */}
+      <div className={styles.topBar}>
+        <div className={styles.topBarTitle}>Аналитика</div>
+        <div className={styles.presetBtns}>
+          {(['this', 'last', '4weeks'] as WeekPreset[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              className={`${styles.presetBtn} ${preset === p ? styles.presetBtnActive : ''}`}
+              onClick={() => applyPreset(p)}
+            >
+              {p === 'this' ? 'Эта неделя' : p === 'last' ? 'Прошлая' : '4 недели'}
+            </button>
+          ))}
         </div>
-        <div className={styles.range}>
-          <label>
-            <span>С</span>
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-          </label>
-          <label>
-            <span>По</span>
-            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-          </label>
+        <div className={styles.spacer} />
+        <div className={styles.dateRange}>
+          <span>С</span>
+          <input
+            className={styles.dateInput}
+            type="date"
+            value={fromDate}
+            onChange={(e) => { setFromDate(e.target.value); setPreset('this'); }}
+          />
+          <span>По</span>
+          <input
+            className={styles.dateInput}
+            type="date"
+            value={toDate}
+            onChange={(e) => { setToDate(e.target.value); setPreset('this'); }}
+          />
         </div>
       </div>
 
-      {error && <div className={styles.error}>{error}</div>}
+      <div className={styles.content}>
+        {error && <div className={styles.error}>{error}</div>}
+        {loading && !analytics && <AnalyticsSkeleton />}
 
-      {analytics && (
-        <>
-          <div className={styles.metrics}>
-            <article className={styles.metricCard}>
-              <span className={styles.metricLabel}>Общая загрузка недели</span>
-              <strong>{analytics.loadIndex}%</strong>
-              <small>Сон, задачи и обязательная занятость</small>
-            </article>
-            <article className={styles.metricCard}>
-              <span className={styles.metricLabel}>Самый загруженный день</span>
-              <strong>{formatBusiestDayLabel(analytics.busiestDay)}</strong>
-              <small>Максимальный индекс загрузки за период</small>
-            </article>
-            <article className={styles.metricCard}>
-              <span className={styles.metricLabel}>Свободное время</span>
-              <strong>{formatMinutes(analytics.freeMinutes)}</strong>
-              <small>Доступные интервалы без сна, задач и обязательных блоков</small>
-            </article>
-            <article className={styles.metricCard}>
-              <span className={styles.metricLabel}>Время на задачи</span>
-              <strong>{formatMinutes(analytics.taskMinutes)}</strong>
-              <small>Сумма размещенных задач из расписания</small>
-            </article>
-          </div>
-
-          <div className={styles.grid}>
-            <section className={styles.card}>
-              <div className={styles.cardHeader}>
-                <div>
-                  <h2>Структура времени за неделю</h2>
-                  <p className={styles.muted}>Круговая диаграмма показывает, как распределено время за выбранный диапазон.</p>
-                </div>
-                <div className={styles.chartModeToggle}>
-                  <button
-                    type="button"
-                    className={structureChartMode === 'doughnut' ? styles.chartModeActive : ''}
-                    onClick={() => setStructureChartMode('doughnut')}
-                  >
-                    Круговая
-                  </button>
-                  <button
-                    type="button"
-                    className={structureChartMode === 'linear' ? styles.chartModeActive : ''}
-                    onClick={() => setStructureChartMode('linear')}
-                  >
-                    Линейная
-                  </button>
-                </div>
+        {/* ── Trend section (4 weeks mode) ── */}
+        {preset === '4weeks' && (
+          <div className={styles.trendCard}>
+            <div className={styles.trendHeader}>
+              <div>
+                <div className={styles.cardTitle}>Тренды за 4 недели</div>
+                <div className={styles.cardSub}>Динамика загрузки по неделям</div>
               </div>
-              <div className={`${styles.chartWrap} ${structureChartMode === 'doughnut' ? styles.doughnutWrap : styles.linearWrap}`}>
-                {structureChartMode === 'doughnut'
-                  ? doughnutData && <Doughnut data={doughnutData} options={doughnutOptions} />
-                  : structureBarData && <Bar data={structureBarData} options={structureBarOptions} />}
-              </div>
-              <div className={styles.legendList}>
-                {analytics.pie.map((segment) => (
-                  <div key={segment.key} className={styles.legendItem}>
-                    <span className={styles.legendDot} style={{ backgroundColor: segment.color }} />
-                    <span>{segment.label}</span>
-                    <strong>{formatMinutes(segment.minutes)}</strong>
+              {deltas && (
+                <div className={styles.deltaRow}>
+                  <div className={`${styles.deltaChip} ${deltas.load > 0 ? styles.deltaUp : deltas.load < 0 ? styles.deltaDown : styles.deltaNeutral}`}>
+                    Загрузка {deltaSign(deltas.load)}{deltas.load}%
                   </div>
-                ))}
-              </div>
-            </section>
-
-            <section className={styles.card}>
-              <h2>Загрузка по дням</h2>
-              <p className={styles.muted}>Линейный график позволяет быстро увидеть перегруженные дни недели.</p>
-              <div className={styles.chartWrap}>{lineData && <Line data={lineData} options={lineOptions} />}</div>
-            </section>
-          </div>
-
-          <section className={styles.card}>
-            <h2>Детализация по дням</h2>
-            <div className={styles.daysGrid}>
-              {analytics.days.map((day) => (
-                <article key={day.date} className={styles.dayCard}>
-                  <div className={styles.dayHeader}>
-                    <strong>{day.weekday}</strong>
-                    <span>{day.date.slice(8, 10)}.{day.date.slice(5, 7)}</span>
+                  <div className={`${styles.deltaChip} ${deltas.task > 0 ? styles.deltaUp : deltas.task < 0 ? styles.deltaDown : styles.deltaNeutral}`}>
+                    Задачи {deltaSign(deltas.task)}{formatMinutes(Math.abs(deltas.task))}
                   </div>
-                  <ul className={styles.dayList}>
-                    <li>
-                      <span>Сон</span>
-                      <strong>{formatMinutes(day.sleepMinutes)}</strong>
-                    </li>
-                    <li>
-                      <span>Задачи</span>
-                      <strong>{formatMinutes(day.taskMinutes)}</strong>
-                    </li>
-                    <li>
-                      <span>Обязательная занятость</span>
-                      <strong>{formatMinutes(day.occupiedMinutes)}</strong>
-                    </li>
-                    <li>
-                      <span>Свободно</span>
-                      <strong>{formatMinutes(day.freeMinutes)}</strong>
-                    </li>
-                    <li>
-                      <span>Окно personal</span>
-                      <strong>{formatMinutes(day.personalWindowMinutes)}</strong>
-                    </li>
-                    <li>
-                      <span>Индекс загрузки</span>
-                      <strong>{day.loadIndex}%</strong>
-                    </li>
-                  </ul>
-                </article>
-              ))}
+                  <div className={`${styles.deltaChip} ${deltas.free > 0 ? styles.deltaUp : deltas.free < 0 ? styles.deltaDown : styles.deltaNeutral}`}>
+                    Свободно {deltaSign(deltas.free)}{formatMinutes(Math.abs(deltas.free))}
+                  </div>
+                </div>
+              )}
             </div>
-          </section>
-        </>
-      )}
+            {trendLoading ? (
+              <div className={styles.trendLoading}>Загружаем данные за 4 недели…</div>
+            ) : trendBarData ? (
+              <div className={styles.trendChartWrap}>
+                <Bar data={trendBarData} options={trendBarOptions} />
+              </div>
+            ) : null}
+            {trendWeeks && (
+              <div className={styles.trendSummaryRow}>
+                {trendWeeks.map((week, i) => {
+                  const label = i === 3 ? 'Эта неделя' : i === 2 ? 'Прошлая' : weekShortLabel(new Date(week.from));
+                  return (
+                    <div key={week.from} className={`${styles.trendSummaryCell} ${i === 3 ? styles.trendSummaryCellCurrent : ''}`}>
+                      <div className={styles.trendSummaryLabel}>{label}</div>
+                      <div className={styles.trendSummaryLoad} style={{ color: loadColor(week.loadIndex) }}>{week.loadIndex}%</div>
+                      <div className={styles.trendSummaryTask}>{formatMinutes(week.taskMinutes)} задачи</div>
+                      <div className={styles.trendSummaryFree}>{formatMinutes(week.freeMinutes)} свободно</div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {!loading && analytics && (
+          <>
+            {/* ── Metric cards ── */}
+            <div className={styles.metrics}>
+              <div className={styles.metricCard}>
+                <div className={styles.metricIcon} style={{ background: 'var(--primary-tint)' }}>
+                  <IconBarChart2 color="var(--primary)" size={22} />
+                </div>
+                <div className={styles.metricLabel}>Загрузка недели</div>
+                <div className={styles.metricValue}>{analytics.loadIndex}%</div>
+                <div className={styles.metricProgress}>
+                  <div className={styles.metricProgressBar} style={{ width: `${analytics.loadIndex}%`, background: loadColor(analytics.loadIndex) }} />
+                </div>
+                <div className={styles.metricExtra}>Сон, задачи и обязательная занятость</div>
+              </div>
+              <div className={styles.metricCard}>
+                <div className={styles.metricIcon} style={{ background: '#FFF5F5' }}>
+                  <IconAlertTriangle color="var(--error)" size={22} />
+                </div>
+                <div className={styles.metricLabel}>Самый загруженный день</div>
+                <div className={styles.metricValue} style={{ fontSize: 20 }}>{formatBusiestDayLabel(analytics.busiestDay)}</div>
+                <div className={styles.metricExtra}>Максимальный индекс загрузки</div>
+              </div>
+              <div className={styles.metricCard}>
+                <div className={styles.metricIcon} style={{ background: '#ECFDF5' }}>
+                  <IconClock color="var(--success)" size={22} />
+                </div>
+                <div className={styles.metricLabel}>Свободное время</div>
+                <div className={styles.metricValue}>{formatMinutes(analytics.freeMinutes)}</div>
+                <div className={styles.metricExtra}>Доступные интервалы без задач и блоков</div>
+              </div>
+              <div className={styles.metricCard}>
+                <div className={styles.metricIcon} style={{ background: '#FFFBEB' }}>
+                  <IconCheckSquare color="var(--warning)" size={22} />
+                </div>
+                <div className={styles.metricLabel}>Время на задачи</div>
+                <div className={styles.metricValue}>{formatMinutes(analytics.taskMinutes)}</div>
+                <div className={styles.metricExtra}>Сумма размещённых задач из расписания</div>
+              </div>
+            </div>
+
+            {/* ── Charts row ── */}
+            <div className={styles.chartsRow}>
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <div className={styles.cardTitle}>Структура времени за неделю</div>
+                    <div className={styles.cardSub}>Как распределено ваше время за выбранный период</div>
+                  </div>
+                  <div className={styles.chartModeToggle}>
+                    <button type="button" className={structureChartMode === 'doughnut' ? styles.chartModeActive : ''} onClick={() => setStructureChartMode('doughnut')}>Круговая</button>
+                    <button type="button" className={structureChartMode === 'linear' ? styles.chartModeActive : ''} onClick={() => setStructureChartMode('linear')}>Линейная</button>
+                  </div>
+                </div>
+                <div className={`${styles.chartWrap} ${structureChartMode === 'doughnut' ? styles.doughnutWrap : styles.linearWrap}`}>
+                  {structureChartMode === 'doughnut' ? (
+                    doughnutData && (
+                      <div className={styles.doughnutContainer}>
+                        <Doughnut data={doughnutData} options={doughnutOptions} />
+                        <div className={styles.doughnutCenter}>
+                          <div className={styles.doughnutCenterLabel}>Всего</div>
+                          <div className={styles.doughnutCenterValue}>{formatMinutes(analytics.totalMinutes)}</div>
+                        </div>
+                      </div>
+                    )
+                  ) : (
+                    structureBarData && <Bar data={structureBarData} options={structureBarOptions} />
+                  )}
+                </div>
+                <div className={styles.legendList}>
+                  {analytics.pie.map((segment) => (
+                    <div key={segment.key} className={styles.legendItem}>
+                      <span className={styles.legendDot} style={{ backgroundColor: segment.color }} />
+                      <span className={styles.legendLabel}>{segment.label}</span>
+                      <span className={styles.legendValue}>{formatMinutes(segment.minutes)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className={styles.card}>
+                <div className={styles.cardTitle}>Загрузка по дням</div>
+                <div className={styles.cardSub}>Индекс загрузки на каждый день недели</div>
+                <div className={`${styles.chartWrap} ${styles.lineWrap}`}>
+                  {lineData && <Line data={lineData} options={lineOptions} />}
+                </div>
+              </div>
+            </div>
+
+            {/* ── Day breakdown ── */}
+            <div>
+              <div className={styles.breakdownHeader}>
+                <div className={styles.cardTitle}>Детализация по дням</div>
+                <div className={styles.breakdownTotal}>
+                  Всего за период: <strong>{formatMinutes(totalMinutes)}</strong>
+                </div>
+              </div>
+              <div className={styles.daysGrid}>
+                {analytics.days.map((day) => {
+                  const isBusiest = day.date === analytics.busiestDay;
+                  const dateLabel = `${day.date.slice(8, 10)}.${day.date.slice(5, 7)}`;
+                  return (
+                    <div key={day.date} className={styles.dayCard}>
+                      <div className={styles.dayCardHead}>
+                        <div className={styles.dayCardInfo}>
+                          <div className={styles.dayName}>{day.weekday}</div>
+                          <div className={styles.dayDate}>{dateLabel}</div>
+                          {isBusiest && <div className={styles.dayBusiestBadge}>● Самый загруженный</div>}
+                        </div>
+                        <div className={styles.dayLoadBadge} style={{ background: loadBg(day.loadIndex), color: loadColor(day.loadIndex) }}>
+                          {day.loadIndex}%
+                        </div>
+                      </div>
+                      <ul className={styles.dayList}>
+                        {([
+                          ['Сон', day.sleepMinutes],
+                          ['Задачи', day.taskMinutes],
+                          ['Обязательная занятость', day.occupiedMinutes],
+                          ['Свободно', day.freeMinutes],
+                          ['Личное окно', day.personalWindowMinutes],
+                        ] as [string, number][]).map(([label, val]) => (
+                          <li key={label} className={styles.dayListItem}>
+                            <span className={styles.dayListLabel}>{label}</span>
+                            <span className={styles.dayListValue}>{formatMinutes(val)}</span>
+                          </li>
+                        ))}
+                        <li className={styles.dayListItem}>
+                          <span className={styles.dayListLabel}>Индекс загрузки</span>
+                          <span className={styles.dayListValue} style={{ color: loadColor(day.loadIndex) }}>{day.loadIndex}%</span>
+                        </li>
+                      </ul>
+                      <div className={styles.dayMiniBar}>
+                        <div style={{ flex: day.sleepMinutes, background: '#4B5563' }} />
+                        <div style={{ flex: day.taskMinutes, background: '#5B6CF9' }} />
+                        <div style={{ flex: day.occupiedMinutes, background: '#0284C7' }} />
+                        <div style={{ flex: day.freeMinutes, background: '#38A169' }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
     </div>
+  );
+}
+
+function AnalyticsSkeleton() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Stats row */}
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} style={{ flex: 1, minWidth: 120, background: 'var(--surface)', borderRadius: 'var(--radius-sm)', padding: '16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <Sk w="50%" h={10} />
+            <Sk w="60%" h={24} radius={6} />
+          </div>
+        ))}
+      </div>
+      {/* Chart area */}
+      <div style={{ background: 'var(--surface)', borderRadius: 'var(--radius)', padding: '20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <Sk w="30%" h={14} />
+        <Sk h={240} radius={8} />
+      </div>
+      {/* Second chart */}
+      <div style={{ background: 'var(--surface)', borderRadius: 'var(--radius)', padding: '20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <Sk w="40%" h={14} />
+        <Sk h={160} radius={8} />
+      </div>
+    </div>
+  );
+}
+
+function IconBarChart2({ color = 'currentColor', size = 20 }: { color?: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+    </svg>
+  );
+}
+
+function IconAlertTriangle({ color = 'currentColor', size = 20 }: { color?: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+    </svg>
+  );
+}
+
+function IconClock({ color = 'currentColor', size = 20 }: { color?: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+    </svg>
+  );
+}
+
+function IconCheckSquare({ color = 'currentColor', size = 20 }: { color?: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+    </svg>
   );
 }

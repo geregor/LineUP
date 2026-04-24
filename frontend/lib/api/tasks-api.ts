@@ -4,9 +4,13 @@ import { Task } from '@/types/api';
 export class TasksApi {
   constructor(private readonly client: HttpClient) {}
 
-  list() {
+  list(params?: { status?: string; page?: number; limit?: number }) {
+    const q = new URLSearchParams();
+    q.set('page', String(params?.page ?? 1));
+    q.set('limit', String(params?.limit ?? 100));
+    if (params?.status) q.set('status', params.status);
     return this.client.get<{ items: Task[]; meta: { page: number; limit: number; total: number } }>(
-      '/tasks?page=1&limit=100',
+      `/tasks?${q.toString()}`,
     );
   }
 

@@ -4,10 +4,12 @@ import { FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRe
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useApiFactory } from '@/hooks/use-api-factory';
 import { useSyncStatus } from '@/components/layout/sync-status';
+import { useRecommendationsBadge } from '@/contexts/recommendations-badge';
 import { TasksUseCase } from '@/use-cases/tasks-use-case';
 import { TimeBlocksUseCase } from '@/use-cases/time-blocks-use-case';
 import { ScheduleUseCase } from '@/use-cases/schedule-use-case';
 import { ScheduleEntry, ScheduleSnapshot, Task, TimeBlock } from '@/types/api';
+import { Sk } from '@/components/ui/Skeleton';
 import styles from './page.module.scss';
 
 type PlannerItemKind = 'task' | 'timeBlock';
@@ -185,6 +187,13 @@ function normalizeHexColor(value: string) {
   if (/^#[0-9A-F]{6}$/.test(normalized)) return normalized;
   return '#DADADA';
 }
+
+const BLOCK_COLOR_PRESETS = [
+  '#5B6CF9', '#0EA5E9', '#8B5CF6', '#EC4899',
+  '#F59E0B', '#10B981', '#EF4444', '#6B7280',
+  '#0284C7', '#DB2777', '#D97706', '#059669',
+  '#4B5563', '#111111', '#DADADA',
+];
 
 function extractRuleValue(rule: string, key: string) {
   const match = rule.split(';').find((part) => part.startsWith(`${key}=`));
@@ -380,11 +389,13 @@ function QuarterDateTimeField({ dateId, timeId, value, onChange, required, disab
 export default function PlannerPage() {
   const authorized = useAuthGuard();
   const { setSyncing } = useSyncStatus();
-  const { tasksApi, timeBlocksApi, scheduleApi } = useApiFactory();
+  const { tasksApi, timeBlocksApi, scheduleApi, recommendationsApi } = useApiFactory();
+  const { refresh: refreshBadge } = useRecommendationsBadge();
   const tasksUseCase = new TasksUseCase(tasksApi);
   const timeBlocksUseCase = new TimeBlocksUseCase(timeBlocksApi);
   const scheduleUseCase = new ScheduleUseCase(scheduleApi);
 
+  const [initialLoading, setInitialLoading] = useState(true);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [blocks, setBlocks] = useState<TimeBlock[]>([]);
   const [scheduleEntries, setScheduleEntries] = useState<ScheduleEntry[]>([]);
@@ -411,6 +422,7 @@ export default function PlannerPage() {
   const [blockEnd, setBlockEnd] = useState('');
   const [blockRepeatRule, setBlockRepeatRule] = useState('none');
   const [blockColor, setBlockColor] = useState('#DADADA');
+  const [blockColorOpen, setBlockColorOpen] = useState(false);
   const [blockIsFixed, setBlockIsFixed] = useState(true);
   const [editingTimeBlockId, setEditingTimeBlockId] = useState<string | null>(null);
 
@@ -462,6 +474,7 @@ export default function PlannerPage() {
       await loadScheduleRange(fromDate, toDate);
     } finally {
       setSyncing(false);
+      setInitialLoading(false);
     }
   }
 
@@ -529,6 +542,14 @@ export default function PlannerPage() {
 
   async function createTask(e: FormEvent) {
     e.preventDefault();
+    if (taskDuration < 1) {
+      setPlanMessage('Длительность задачи должна быть больше 0.');
+      return;
+    }
+    if (taskPreferredStart && taskDeadline && new Date(taskPreferredStart) >= new Date(taskDeadline)) {
+      setPlanMessage('Желаемое начало должно быть раньше дедлайна.');
+      return;
+    }
     const payload = {
       title: taskTitle,
       description: taskDescription || null,
@@ -559,6 +580,8 @@ export default function PlannerPage() {
       resetTaskForm();
       setShowForm(false);
       await reload();
+    } catch (err) {
+      setPlanMessage(err instanceof Error ? err.message : 'Не удалось сохранить задачу.');
     } finally {
       setSyncing(false);
     }
@@ -567,6 +590,10 @@ export default function PlannerPage() {
   async function createTimeBlock(e: FormEvent) {
     e.preventDefault();
     if (!blockStart || !blockEnd) return;
+    if (new Date(blockStart) >= new Date(blockEnd)) {
+      setPlanMessage('Время начала блока должно быть раньше времени конца.');
+      return;
+    }
     const payload = {
       title: blockTitle,
       description: blockDescription || undefined,
@@ -590,6 +617,8 @@ export default function PlannerPage() {
       resetTimeBlockForm();
       setShowForm(false);
       await reload();
+    } catch (err) {
+      setPlanMessage(err instanceof Error ? err.message : 'Не удалось сохранить блок.');
     } finally {
       setSyncing(false);
     }
@@ -848,6 +877,7 @@ export default function PlannerPage() {
       setPlanMessage(
         `${describeScheduleMode(rebuild.strategy)}: задач=${taskEntries}, временных блоков=${timeBlockEntries}, всего записей=${range.entries.length}, не размещено=${rebuild.skippedTasks}, конфликты=${conflictText === 'none' ? 'нет' : conflictText}`,
       );
+      recommendationsApi.generate(fromIso, toIso, true).then(() => refreshBadge()).catch(() => {});
     } catch (err) {
       setPlanMessage(String(err));
     } finally {
@@ -1102,6 +1132,7 @@ export default function PlannerPage() {
   );
 
   const latestSnapshot = snapshots[0] ?? null;
+  const [showSlots, setShowSlots] = useState(false);
 
   const nowIndicator = useMemo(() => {
     if (timelineDay !== toLocalDateKey(now)) return null;
@@ -1142,541 +1173,515 @@ export default function PlannerPage() {
     centeredTimelineDayRef.current = timelineDay;
   }, [now, timelineDay, renderedTimelineEvents]);
 
+  if (!authorized || initialLoading) return <PlannerSkeleton />;
+
   return (
     <div className={styles.page}>
-      <section className={styles.header}>
-        <div>
-          <h1>Планировщик</h1>
-          <p className={styles.muted}>Задачи поддерживают желаемое время начала. Автопланирование работает в режимах сжатия и учета перерывов.</p>
+      {/* ── Sticky top bar ── */}
+      <div className={styles.topBar}>
+        <div className={styles.topBarTitle}>Планировщик</div>
+        <div className={styles.spacer} />
+        <div className={styles.pillToggle}>
+          <button type="button" className={viewMode === 'week' ? styles.pillActive : ''} onClick={() => setViewMode('week')}>Неделя</button>
+          <button type="button" className={viewMode === 'agenda' ? styles.pillActive : ''} onClick={() => setViewMode('agenda')}>Лента</button>
         </div>
-        <div className={styles.topActions}>
-          <div className={styles.segment}>
-            <button type="button" className={viewMode === 'week' ? styles.segmentActive : ''} onClick={() => setViewMode('week')}>
-              Неделя
-            </button>
-            <button type="button" className={viewMode === 'agenda' ? styles.segmentActive : ''} onClick={() => setViewMode('agenda')}>
-              Лента
-            </button>
-          </div>
-          <button
-            type="button"
-            className={styles.createBtn}
-            onClick={() => {
-              if (showForm) {
-                closeForm();
-                return;
-              }
-              openCreateForm(formType);
-            }}
-          >
-            {showForm ? 'Закрыть форму' : 'Добавить'}
-          </button>
-        </div>
-      </section>
+        <button type="button" className={styles.primaryBtn} onClick={() => { if (showForm) { closeForm(); } else { openCreateForm(formType); } }}>
+          + {showForm ? 'Закрыть' : 'Добавить'}
+        </button>
+      </div>
 
-      <section className={styles.autoPlan}>
-        <h3>Автопланирование</h3>
-        <div className={styles.snapshotActions}>
-          <button type="button" className={styles.secondaryBtn} onClick={() => void saveCurrentVersion()}>
-            Сохранить текущую версию
-          </button>
-          <button
-            type="button"
-            className={styles.secondaryBtn}
-            onClick={() => void restoreLatestVersion()}
-            disabled={!latestSnapshot}
-          >
-            Восстановить предыдущую версию
-          </button>
-          {latestSnapshot && (
-            <span className={styles.snapshotHint}>
-              Последняя версия: {new Date(latestSnapshot.createdAt).toLocaleString('ru-RU')} • {latestSnapshot.itemsCount}{' '}
-              элементов
-            </span>
-          )}
-        </div>
-        <div
-          className={`${styles.autoRow} ${
-            scheduleMode === 'break_optimized' ? styles.autoRowBreakAware : styles.autoRowPriority
-          }`}
-        >
-          <div>
-            <label htmlFor="plan-from">С</label>
-            <input id="plan-from" className={styles.dateField} type="date" value={planFrom} onChange={(e) => setPlanFrom(e.target.value)} />
+      {/* ── Scrollable content ── */}
+      <div className={styles.content}>
+        {/* Auto-plan card */}
+        <div className={styles.autoPlanCard}>
+          <div className={styles.cardTopRow}>
+            <div className={styles.cardTitle}>Автопланирование</div>
+            <div className={styles.cardHint}>Настройте диапазон и режим, затем нажмите «Запустить»</div>
           </div>
-          <div>
-            <label htmlFor="plan-to">По</label>
-            <input id="plan-to" className={styles.dateField} type="date" value={planTo} onChange={(e) => setPlanTo(e.target.value)} />
+          <div className={styles.snapshotRow}>
+            <button type="button" className={styles.secBtn} onClick={() => void saveCurrentVersion()}>
+              Сохранить версию
+            </button>
+            <button type="button" className={styles.secBtn} onClick={() => void restoreLatestVersion()} disabled={!latestSnapshot}>
+              Восстановить предыдущую версию
+            </button>
+            {latestSnapshot && (
+              <span className={styles.snapshotChip}>
+                Последняя версия: {new Date(latestSnapshot.createdAt).toLocaleString('ru-RU')} · {latestSnapshot.itemsCount} элементов
+              </span>
+            )}
           </div>
-          <div>
-            <label htmlFor="plan-strategy">Режим</label>
-            <select id="plan-strategy" value={scheduleMode} onChange={(e) => setScheduleMode(e.target.value as ScheduleMode)}>
-              <option value="compress">Сжатие расписания</option>
-              <option value="break_optimized">С учетом перерывов</option>
-            </select>
-          </div>
-          {scheduleMode === 'break_optimized' && (
-            <div>
-              <label htmlFor="plan-break">Перерыв (мин)</label>
-              <input
-                id="plan-break"
-                type="number"
-                min={15}
-                max={360}
-                step={15}
-                value={breakDurationMin}
-                onChange={(e) => setBreakDurationMin(Number(e.target.value))}
-              />
+          <div className={`${styles.autoRow} ${scheduleMode === 'break_optimized' ? styles.autoRowBreak : styles.autoRowCompress}`}>
+            <div className={styles.autoField}>
+              <label className={styles.autoLabel} htmlFor="plan-from">С</label>
+              <input id="plan-from" className={styles.dateField} type="date" value={planFrom} onChange={(e) => setPlanFrom(e.target.value)} />
             </div>
-          )}
-          <button type="button" onClick={() => void runAutoPlan()}>
-            Запустить автопланирование
-          </button>
+            <div className={styles.autoField}>
+              <label className={styles.autoLabel} htmlFor="plan-to">По</label>
+              <input id="plan-to" className={styles.dateField} type="date" value={planTo} onChange={(e) => setPlanTo(e.target.value)} />
+            </div>
+            <div className={styles.autoField}>
+              <label className={styles.autoLabel} htmlFor="plan-strategy">Режим</label>
+              <select id="plan-strategy" className={styles.formSelect} value={scheduleMode} onChange={(e) => setScheduleMode(e.target.value as ScheduleMode)}>
+                <option value="compress">Сжатие расписания</option>
+                <option value="break_optimized">С учётом перерывов</option>
+              </select>
+            </div>
+            {scheduleMode === 'break_optimized' && (
+              <div className={styles.autoField}>
+                <label className={styles.autoLabel} htmlFor="plan-break">Перерыв (мин)</label>
+                <input id="plan-break" className={styles.formInput} type="number" min={15} max={360} step={15} value={breakDurationMin} onChange={(e) => setBreakDurationMin(Number(e.target.value))} />
+              </div>
+            )}
+            <button type="button" className={styles.primaryBtn} style={{ alignSelf: 'flex-end' }} onClick={() => void runAutoPlan()}>
+              ▶ Запустить
+            </button>
+          </div>
+          {planMessage && <div className={styles.planResult}>{planMessage}</div>}
         </div>
-        {planMessage && <p className={styles.planMessage}>{planMessage}</p>}
-      </section>
 
-      {conflictTasks.length > 0 && (
-        <section className={styles.conflictPanel}>
-          <div className={styles.conflictHeader}>
-            <div>
-              <h3>Неразмещенные задачи</h3>
-              <p className={styles.muted}>Эти задачи не удалось встроить в расписание. Открой задачу и измени длительность, дедлайн или время начала.</p>
+        {/* Conflict banner */}
+        {conflictTasks.length > 0 && (
+          <div className={styles.conflictBanner}>
+            <div className={styles.conflictBannerHead}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span className={styles.conflictBannerTitle}>Неразмещённые задачи</span>
+              <span className={styles.conflictCount}>{conflictTasks.length}</span>
+            </div>
+            <p className={styles.conflictSubtext}>Эти задачи не удалось встроить в расписание. Измените длительность, дедлайн или желаемое время.</p>
+            <div className={styles.conflictItems}>
+              {conflictTasks.map((task) => (
+                <div key={task.id} className={styles.conflictItem}>
+                  <span className={styles.conflictDot} />
+                  <span className={styles.conflictItemTitle}>{task.title}</span>
+                  <span className={styles.conflictItemMeta}>Приоритет {task.priority} · {formatDurationMinutes(task.durationMin)}{task.deadline ? ` · до ${formatTime(task.deadline)}` : ''}</span>
+                  <button type="button" className={styles.conflictEditLink} onClick={() => void beginEditTask(task.id)}>Изменить →</button>
+                </div>
+              ))}
             </div>
           </div>
-          <div className={styles.conflictList}>
-            {conflictTasks.map((task) => (
-              <article key={task.id} className={styles.conflictCard}>
-                <div>
-                  <strong>{task.title}</strong>
-                  <p>
-                    {`Приоритет ${task.priority} • ${formatDurationMinutes(task.durationMin)}${task.deadline ? ` • дедлайн ${formatTime(task.deadline)}` : ''}`}
-                  </p>
-                </div>
-                <button type="button" onClick={() => void beginEditTask(task.id)}>
-                  Изменить
-                </button>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
+        )}
 
-      {showForm && (
-        <section className={styles.formPane}>
-          <div className={styles.segment}>
-            <button type="button" className={formType === 'task' ? styles.segmentActive : ''} onClick={() => openCreateForm('task')}>
-              Задача
-            </button>
-            <button type="button" className={formType === 'timeBlock' ? styles.segmentActive : ''} onClick={() => openCreateForm('timeBlock')}>
-              Временной блок
-            </button>
-          </div>
-
-          {formType === 'task' ? (
-            <form className={styles.formGrid} onSubmit={createTask}>
-              <label htmlFor="planner-task-title">Название задачи</label>
-              <input id="planner-task-title" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} placeholder="Задача 1" required />
-              <label htmlFor="planner-task-desc">Описание</label>
-              <textarea id="planner-task-desc" value={taskDescription} onChange={(e) => setTaskDescription(e.target.value)} rows={3} placeholder="Краткий контекст" />
-              <div className={styles.inline2}>
+        {/* Main row: content + form pane */}
+        <div className={styles.mainRow}>
+          <div className={styles.mainCol}>
+            {/* Daily timeline */}
+            <div className={styles.timelineCard}>
+              <div className={styles.timelineHead}>
                 <div>
-                  <label htmlFor="planner-task-start">Желаемое начало</label>
-                  <QuarterDateTimeField
-                    dateId="planner-task-start"
-                    timeId="planner-task-start-time"
-                    value={taskPreferredStart}
-                    onChange={setTaskPreferredStart}
-                    disabledTimes={taskPreferredStartDisabledTimes}
-                  />
+                  <div className={styles.cardTitle}>Дневная шкала</div>
+                  <div className={styles.cardHint}>24 часа · сетка 15 мин · перетащи блок чтобы перенести</div>
                 </div>
-                <div>
-                  <label htmlFor="planner-task-deadline">Дедлайн</label>
-                  <QuarterDateTimeField
-                    dateId="planner-task-deadline"
-                    timeId="planner-task-deadline-time"
-                    value={taskDeadline}
-                    onChange={setTaskDeadline}
-                  />
-                </div>
-              </div>
-              <div className={styles.inline3}>
-                <div>
-                  <label htmlFor="planner-task-duration">Длительность (мин)</label>
-                  <input id="planner-task-duration" type="number" min={15} step={15} value={taskDuration} onChange={(e) => setTaskDuration(Number(e.target.value))} required />
-                </div>
-                <div>
-                  <label htmlFor="planner-task-priority">Приоритет</label>
-                  <select id="planner-task-priority" value={taskPriority} onChange={(e) => setTaskPriority(Number(e.target.value))}>
-                    <option value={1}>1</option>
-                    <option value={2}>2</option>
-                    <option value={3}>3</option>
-                  </select>
-                </div>
-                <div className={styles.hintBox}>
-                  <span>Правило размещения</span>
-                  <strong>Можно двигать до дедлайна</strong>
-                </div>
-              </div>
-              <button type="submit">{editingTaskId ? 'Обновить задачу' : 'Сохранить задачу'}</button>
-            </form>
-          ) : (
-            <form className={styles.formGrid} onSubmit={createTimeBlock}>
-              <label htmlFor="planner-block-title">Название блока</label>
-              <input id="planner-block-title" value={blockTitle} onChange={(e) => setBlockTitle(e.target.value)} placeholder="Сон / Свободное время / Работа" required />
-              <label htmlFor="planner-block-desc">Описание</label>
-              <textarea id="planner-block-desc" value={blockDescription} onChange={(e) => setBlockDescription(e.target.value)} rows={3} placeholder="Краткий контекст" />
-              <div className={styles.inline3}>
-                <div>
-                  <label htmlFor="planner-block-type">Тип блока</label>
-                  <select id="planner-block-type" value={blockType} onChange={(e) => setBlockType(e.target.value)}>
-                    <option value="sleep">сон</option>
-                    <option value="work">работа</option>
-                    <option value="study">учеба</option>
-                    <option value="meeting">встреча</option>
-                    <option value="personal">личное</option>
-                    <option value="sport">спорт</option>
-                    <option value="other">другое</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="planner-block-color">Цвет блока</label>
-                  <div className={styles.colorField}>
-                    <span className={styles.colorPreview} style={{ backgroundColor: blockColor }} />
-                    <input
-                      id="planner-block-color"
-                      type="color"
-                      value={blockColor}
-                      onChange={(e) => setBlockColor(normalizeHexColor(e.target.value))}
-                    />
-                    <input
-                      type="text"
-                      value={blockColor.toUpperCase()}
-                      onChange={(e) => setBlockColor(normalizeHexColor(e.target.value))}
-                      className={styles.colorCode}
-                      placeholder="#DADADA"
-                    />
+                <div className={styles.timelineControls}>
+                  <input className={styles.dateField} type="date" value={timelineDay} onChange={(e) => setTimelineDay(e.target.value)} style={{ width: 160 }} />
+                  <div className={styles.timelineLegend}>
+                    <span><i className={styles.legendTaskHigh} /> П3</span>
+                    <span><i className={styles.legendTaskMid} /> П2</span>
+                    <span><i className={styles.legendTaskLow} /> П1</span>
+                    <span><i className={styles.legendBlock} /> Блок</span>
                   </div>
                 </div>
-                <label className={styles.checkbox}>
-                  <input type="checkbox" checked={blockIsFixed} onChange={(e) => setBlockIsFixed(e.target.checked)} />
-                  Фиксированный блок
-                </label>
               </div>
-              <div className={styles.inline2}>
-                <div>
-                  <label htmlFor="planner-block-start">Начало</label>
-                  <QuarterDateTimeField
-                    dateId="planner-block-start"
-                    timeId="planner-block-start-time"
-                    value={blockStart}
-                    onChange={setBlockStart}
-                    required
-                  />
-                </div>
-                <div>
-                  <label htmlFor="planner-block-end">Конец</label>
-                  <QuarterDateTimeField
-                    dateId="planner-block-end"
-                    timeId="planner-block-end-time"
-                    value={blockEnd}
-                    onChange={setBlockEnd}
-                    required
-                  />
+              <div ref={timelineScrollRef} className={styles.timelineViewport}>
+                <div className={styles.dayTimeline}>
+                  <div className={styles.hourLabels}>
+                    {timelineHours.map((hour) => (
+                      <div key={hour} className={styles.hourLabel}>{hour}</div>
+                    ))}
+                  </div>
+                  <div ref={timelineGridRef} className={styles.timelineGrid}>
+                    {Array.from({ length: 96 }, (_, index) => (
+                      <div key={index} className={index % 4 === 0 ? styles.slotHour : styles.slotQuarter} />
+                    ))}
+                    <div className={styles.timelineEvents}>
+                      {nowIndicator && (
+                        <div className={styles.nowLine} style={{ top: nowIndicator.top }}>
+                          <span className={styles.nowLabel}>{nowIndicator.label}</span>
+                        </div>
+                      )}
+                      {dragGuide && (
+                        <div className={styles.dragGuideLine} style={{ top: dragGuide.top }}>
+                          <span className={styles.dragGuideLabel}>{dragGuide.label}</span>
+                        </div>
+                      )}
+                      {renderedTimelineEvents.map((event) => {
+                        const minutesFromStart = event.start.getHours() * 60 + event.start.getMinutes();
+                        const durationMinutes = Math.max(15, Math.round((event.end.getTime() - event.start.getTime()) / 60000));
+                        const visualInsetMinutes = event.kind === 'task' ? getTaskTimelineInsetMinutes(durationMinutes) : getTimelineVisualInsetMinutes(durationMinutes);
+                        const visualTopMinutes = minutesFromStart + visualInsetMinutes;
+                        const visualHeightMinutes = Math.max(4, durationMinutes - visualInsetMinutes * 2);
+                        return (
+                          <article
+                            key={event.id}
+                            className={[
+                              styles.timelineEvent,
+                              event.kind === 'task' ? styles.timelineTask : styles.timelineBlock,
+                              draggingEventId === event.id ? styles.timelineEventDragging : '',
+                              event.kind === 'timeBlock' && event.meta === 'personal' ? styles.timelinePersonalBlock : '',
+                            ].filter(Boolean).join(' ')}
+                            style={{
+                              top: `${(visualTopMinutes / 1440) * 100}%`,
+                              height: `${(visualHeightMinutes / 1440) * 100}%`,
+                              background: event.color,
+                              color: event.color === '#111111' ? '#FFFFFF' : '#111111',
+                            }}
+                          >
+                            {event.kind === 'task' && (
+                              <>
+                                <button type="button" className={`${styles.resizeHandle} ${styles.resizeHandleTop}`} onPointerDown={(e) => beginTaskTimelineInteraction(e, event, 'resize-start')} aria-label="Изменить начало задачи" title="Изменить начало" />
+                                <button type="button" className={`${styles.resizeHandle} ${styles.resizeHandleBottom}`} onPointerDown={(e) => beginTaskTimelineInteraction(e, event, 'resize-end')} aria-label="Изменить конец задачи" title="Изменить конец" />
+                              </>
+                            )}
+                            {event.kind === 'timeBlock' && (
+                              <div className={styles.eventActions}>
+                                <button type="button" onClick={() => beginEditTimeBlock(event.sourceId)}>Изменить</button>
+                              </div>
+                            )}
+                            {event.kind === 'task' && (
+                              <div className={styles.eventActions}>
+                                <button type="button" className={styles.dragHandleButton} onPointerDown={(e) => beginTaskTimelineInteraction(e, event, 'move')} aria-label="Переместить задачу" title="Переместить задачу">⤢</button>
+                                <button type="button" onClick={() => void markTaskDone(event.sourceId)}>Выполнено</button>
+                                <button type="button" onClick={() => void beginEditTask(event.sourceId)}>Изменить</button>
+                              </div>
+                            )}
+                            <strong>{event.title}</strong>
+                            <span>{`${formatTime(event.start)}–${formatTime(event.end)}`}</span>
+                            {event.kind === 'task' ? (
+                              <>
+                                <small>{`П${tasks.find((t) => t.id === event.sourceId)?.priority ?? ''}`}</small>
+                                <small>{formatDurationMinutes(tasks.find((t) => t.id === event.sourceId)?.durationMin ?? durationMinutes)}</small>
+                              </>
+                            ) : (
+                              <small>{event.meta}</small>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </div>
-              <label htmlFor="planner-block-repeat">Повторение</label>
-              <select
-                id="planner-block-repeat"
-                className={styles.repeatSelect}
-                value={blockRepeatRule}
-                onChange={(e) => setBlockRepeatRule(e.target.value)}
-              >
-                <option value="none">Без повтора</option>
-                <option value="daily">Каждый день</option>
-                <option value="weekdays">По будням</option>
-                <option value="weekly">Каждую неделю</option>
-              </select>
-              <button type="submit">{editingTimeBlockId ? 'Обновить блок' : 'Сохранить блок'}</button>
-            </form>
-          )}
-        </section>
-      )}
+            </div>
 
-      <section className={styles.timelinePanel}>
-        <div className={styles.timelineHeader}>
-          <div>
-            <h3>Дневная шкала</h3>
-            <p className={styles.muted}>24 часа, сетка по 15 минут. Фиксированные и запланированные элементы отображаются в единой вертикальной шкале.</p>
-          </div>
-          <div>
-            <label htmlFor="timeline-day">День</label>
-            <input id="timeline-day" className={styles.dateField} type="date" value={timelineDay} onChange={(e) => setTimelineDay(e.target.value)} />
-          </div>
-        </div>
-        <div className={styles.timelineLegend}>
-          <span><i className={styles.legendTaskHigh} /> Задача приоритета 3</span>
-          <span><i className={styles.legendTaskMid} /> Задача приоритета 2</span>
-          <span><i className={styles.legendTaskLow} /> Задача приоритета 1</span>
-          <span><i className={styles.legendBlock} /> Временной блок</span>
-        </div>
-        <div ref={timelineScrollRef} className={styles.timelineViewport}>
-          <div className={styles.dayTimeline}>
-          <div className={styles.hourLabels}>
-            {timelineHours.map((hour) => (
-              <div key={hour} className={styles.hourLabel}>
-                {hour}
+            {/* Week board or Agenda */}
+            {viewMode === 'week' ? (
+              <div>
+                <div className={styles.boardHead}>
+                  <div className={styles.cardTitle}>Недельная доска</div>
+                </div>
+                <div className={styles.weekGrid}>
+                  {weekDays.map((day) => {
+                    const isToday = day.key === new Date().toISOString().slice(0, 10);
+                    return (
+                      <div key={day.key} className={styles.weekDay}>
+                        <div className={`${styles.weekDayHeader}${isToday ? ' ' + styles.today : ''}`}>
+                          <span className={styles.weekDayLabel}>{day.title}</span>
+                          <span className={styles.weekDayCount}>{day.items.length}</span>
+                        </div>
+                        <div className={styles.weekDayBody}>
+                          {day.items.length === 0 ? (
+                            <div className={styles.emptyDay}>Нет задач</div>
+                          ) : day.items.map((item) => (
+                            <div key={`${item.kind}-${item.id}`} className={styles.weekItem}>
+                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                                <div className={styles.weekItemDot} style={{ background: item.kind === 'task' ? '#5B6CF9' : '#6B7280', marginTop: 5 }} />
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <strong>{item.title}</strong>
+                                  {item.at && <small>{formatTime(item.at)}</small>}
+                                </div>
+                              </div>
+                              <div className={styles.actions}>
+                                {item.kind === 'task' && (
+                                  <>
+                                    <button type="button" onClick={() => void beginEditTask(item.sourceId)}>Изменить</button>
+                                    <button type="button" onClick={() => void markTaskDone(item.sourceId)}>Выполнено</button>
+                                    <button type="button" className={styles.danger} onClick={() => void deleteTask(item.sourceId)}>Удалить</button>
+                                  </>
+                                )}
+                                {item.kind === 'timeBlock' && (
+                                  <>
+                                    <button type="button" onClick={() => beginEditTimeBlock(item.sourceId)}>Изменить</button>
+                                    <button type="button" className={styles.danger} onClick={() => void deleteTimeBlock(item.sourceId)}>Удалить</button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {undatedItems.length > 0 && (
+                  <div className={styles.undatedSection}>
+                    <div className={styles.cardTitle} style={{ marginBottom: 10 }}>Без даты ({undatedItems.length})</div>
+                    <div className={styles.undatedList}>
+                      {undatedItems.map((item) => (
+                        <div key={`${item.kind}-${item.id}`} className={styles.undatedChip}>
+                          <span className={styles.undatedChipDot} style={{ background: '#5B6CF9' }} />
+                          <span>{item.title}</span>
+                          <button type="button" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, color: 'var(--text-sec)', fontSize: 12 }} onClick={() => void beginEditTask(item.sourceId)}>Изменить</button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
-          <div ref={timelineGridRef} className={styles.timelineGrid}>
-            {Array.from({ length: 96 }, (_, index) => (
-              <div key={index} className={index % 4 === 0 ? styles.slotHour : styles.slotQuarter} />
-            ))}
-            <div className={styles.timelineEvents}>
-              {nowIndicator && (
-                <div className={styles.nowLine} style={{ top: nowIndicator.top }}>
-                  <span className={styles.nowLabel}>{nowIndicator.label}</span>
+            ) : (
+              <div className={styles.agendaSection}>
+                <div className={styles.cardTitle} style={{ marginBottom: 12 }}>Недельная лента</div>
+                {groupedPlannerItems.map((group) => (
+                  <div key={group.key} className={styles.dayGroup}>
+                    <div className={styles.dayGroupHeader}>
+                      <span className={styles.dayGroupLabel}>
+                        {group.title}
+                        <span className={styles.dayGroupCount}>{group.items.length}</span>
+                      </span>
+                    </div>
+                    <div className={styles.dayItems}>
+                      {group.items.map((item) => (
+                        <div key={`${item.kind}-${item.id}`} className={styles.agendaItem}>
+                          <div className={styles.agendaTime}>
+                            <div className={styles.agendaTimeStart}>{item.at ? formatTime(item.at) : '–'}</div>
+                          </div>
+                          <div className={styles.agendaBody}>
+                            <div className={styles.agendaTitle}>{item.title}</div>
+                            <div className={styles.agendaMeta}>{item.meta}</div>
+                          </div>
+                          <div className={styles.agendaActions}>
+                            {item.kind === 'task' && (
+                              <>
+                                <button type="button" style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 11, fontFamily: 'inherit' }} onClick={() => void beginEditTask(item.sourceId)}>Изменить</button>
+                                <button type="button" style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 11, fontFamily: 'inherit', color: 'var(--success)' }} onClick={() => void markTaskDone(item.sourceId)}>Выполнено</button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {plannerItems.length === 0 && <p className={styles.empty}>Пока нет элементов</p>}
+              </div>
+            )}
+
+            {/* Schedule slots (collapsible) */}
+            <div className={styles.slotsSection}>
+              <button type="button" className={styles.slotsToggle} onClick={() => setShowSlots(!showSlots)}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: showSlots ? 'rotate(180deg)' : 'none', transition: 'transform 150ms' }}><path d="M6 9l6 6 6-6"/></svg>
+                Запланированные слоты ({scheduleEntries.length})
+              </button>
+              {showSlots && (
+                <div style={{ marginTop: 10 }}>
+                  {scheduleEntries.map((entry) => (
+                    <div key={entry.id} className={styles.slotRow}>
+                      <span className={`${styles.slotChip}${entry.entryType === 'time_block' ? ' ' + styles.slotChipBlock : ''}`}>
+                        {entry.entryType === 'task' ? 'TASK' : 'BLOCK'}
+                      </span>
+                      <span className={styles.slotStatus} style={{
+                        background: entry.status === 'planned' ? '#ECFDF5' : entry.status === 'done' ? '#F0F0F0' : '#FFFBEB',
+                        color: entry.status === 'planned' ? 'var(--success)' : entry.status === 'done' ? 'var(--text-sec)' : 'var(--warning)',
+                      }}>
+                        {translateScheduleValue(entry.status)}
+                      </span>
+                      <span className={styles.slotTime}>{new Date(entry.startTime).toLocaleString('ru-RU')} – {new Date(entry.endTime).toLocaleString('ru-RU')}</span>
+                      <span className={styles.slotSource}>{translateScheduleValue(entry.source)}</span>
+                    </div>
+                  ))}
+                  {scheduleEntries.length === 0 && <p className={styles.empty}>Пока нет слотов. Запусти автопланирование.</p>}
                 </div>
               )}
-              {dragGuide && (
-                <div className={styles.dragGuideLine} style={{ top: dragGuide.top }}>
-                  <span className={styles.dragGuideLabel}>{dragGuide.label}</span>
-                </div>
-              )}
-              {renderedTimelineEvents.map((event) => {
-                const minutesFromStart = event.start.getHours() * 60 + event.start.getMinutes();
-                const durationMinutes = Math.max(15, Math.round((event.end.getTime() - event.start.getTime()) / 60000));
-                const visualInsetMinutes =
-                  event.kind === 'task'
-                    ? getTaskTimelineInsetMinutes(durationMinutes)
-                    : getTimelineVisualInsetMinutes(durationMinutes);
-                const visualTopMinutes = minutesFromStart + visualInsetMinutes;
-                const visualHeightMinutes = Math.max(4, durationMinutes - visualInsetMinutes * 2);
-                return (
-                  <article
-                    key={event.id}
-                      className={[
-                        styles.timelineEvent,
-                        event.kind === 'task' ? styles.timelineTask : styles.timelineBlock,
-                        draggingEventId === event.id ? styles.timelineEventDragging : '',
-                        event.kind === 'timeBlock' && event.meta === 'personal' ? styles.timelinePersonalBlock : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      style={{
-                        top: `${(visualTopMinutes / 1440) * 100}%`,
-                        height: `${(visualHeightMinutes / 1440) * 100}%`,
-                        background: event.color,
-                        color: event.color === '#111111' ? '#FFFFFF' : '#111111',
-                      }}
-                  >
-                    {event.kind === 'task' && (
-                      <>
-                        <button
-                          type="button"
-                          className={`${styles.resizeHandle} ${styles.resizeHandleTop}`}
-                          onPointerDown={(e) => beginTaskTimelineInteraction(e, event, 'resize-start')}
-                          aria-label="Изменить начало задачи"
-                          title="Изменить начало"
-                        />
-                        <button
-                          type="button"
-                          className={`${styles.resizeHandle} ${styles.resizeHandleBottom}`}
-                          onPointerDown={(e) => beginTaskTimelineInteraction(e, event, 'resize-end')}
-                          aria-label="Изменить конец задачи"
-                          title="Изменить конец"
-                        />
-                      </>
-                    )}
-                    {event.kind === 'timeBlock' && (
-                      <div className={styles.eventActions}>
-                        <button type="button" onClick={() => beginEditTimeBlock(event.sourceId)}>
-                          Изменить
-                        </button>
-                      </div>
-                    )}
-                    {event.kind === 'task' && (
-                      <div className={styles.eventActions}>
-                        <button
-                          type="button"
-                          className={styles.dragHandleButton}
-                          onPointerDown={(e) => beginTaskTimelineInteraction(e, event, 'move')}
-                          aria-label="Переместить задачу"
-                          title="Переместить задачу"
-                        >
-                          ⤢
-                        </button>
-                        <button type="button" onClick={() => void markTaskDone(event.sourceId)}>
-                          Выполнено
-                        </button>
-                        <button type="button" onClick={() => void beginEditTask(event.sourceId)}>
-                          Изменить
-                        </button>
-                      </div>
-                    )}
-                    <strong>{event.title}</strong>
-                    <span>{`${formatTime(event.start)}-${formatTime(event.end)}`}</span>
-                    {event.kind === 'task' ? (
-                      <>
-                        <small>{`приоритет ${tasks.find((task) => task.id === event.sourceId)?.priority ?? ''}`}</small>
-                        <small>{formatDurationMinutes(tasks.find((task) => task.id === event.sourceId)?.durationMin ?? durationMinutes)}</small>
-                      </>
-                    ) : (
-                      <small>{event.meta}</small>
-                    )}
-                  </article>
-                );
-              })}
             </div>
           </div>
-        </div>
-        </div>
-      </section>
 
-      {viewMode === 'week' ? (
-        <section className={styles.weekBoard}>
-          <h3>Недельная доска</h3>
-          <div className={styles.weekGrid}>
-            {weekDays.map((day) => (
-              <section key={day.key} className={styles.weekDay}>
-                <header>{day.title}</header>
-                <div className={styles.weekDayList}>
-                  {day.items.map((item) => (
-                    <article key={`${item.kind}-${item.id}`} className={`${styles.weekItem} ${item.kind === 'task' ? styles.task : styles.block}`}>
-                      <strong>{item.title}</strong>
-                      <small>{item.meta}</small>
-                      {item.at && <small>{formatTime(item.at)}</small>}
-                      {item.kind === 'task' && (
-                        <div className={styles.actions}>
-                          <button type="button" onClick={() => void beginEditTask(item.sourceId)}>
-                            Изменить
-                          </button>
-                          <button type="button" onClick={() => void markTaskDone(item.sourceId)}>
-                            Выполнено
-                          </button>
-                          <button type="button" className={styles.danger} onClick={() => void deleteTask(item.sourceId)}>
-                            Удалить
-                          </button>
-                        </div>
-                      )}
-                      {item.kind === 'timeBlock' && (
-                        <div className={styles.actions}>
-                          <button type="button" onClick={() => beginEditTimeBlock(item.sourceId)}>
-                            Изменить
-                          </button>
-                          <button type="button" className={styles.danger} onClick={() => void deleteTimeBlock(item.sourceId)}>
-                            Удалить блок
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  ))}
-                  {day.items.length === 0 && <p className={styles.empty}>Нет элементов</p>}
-                </div>
-              </section>
-            ))}
-          </div>
-          {undatedItems.length > 0 && (
-            <section className={styles.undated}>
-              <h4>Без даты</h4>
-              <div className={styles.dayItems}>
-                {undatedItems.map((item) => (
-                  <article key={`${item.kind}-${item.id}`} className={`${styles.item} ${item.kind === 'task' ? styles.task : styles.block}`}>
-                    <h4>{item.title}</h4>
-                    <p>{item.meta}</p>
-                    {item.kind === 'task' && (
-                      <div className={styles.actions}>
-                        <button type="button" onClick={() => void beginEditTask(item.sourceId)}>
-                          Изменить
-                        </button>
-                        <button type="button" onClick={() => void markTaskDone(item.sourceId)}>
-                          Выполнено
-                        </button>
-                        <button type="button" className={styles.danger} onClick={() => void deleteTask(item.sourceId)}>
-                          Удалить
-                        </button>
-                      </div>
-                    )}
-                    {item.kind === 'timeBlock' && (
-                      <div className={styles.actions}>
-                        <button type="button" onClick={() => beginEditTimeBlock(item.sourceId)}>
-                          Изменить
-                        </button>
-                        <button type="button" className={styles.danger} onClick={() => void deleteTimeBlock(item.sourceId)}>
-                          Удалить блок
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                ))}
+          {/* Form pane */}
+          {showForm && (
+            <div className={styles.formPane}>
+              <div className={styles.formPaneHead}>
+                <h3>{formType === 'task' ? (editingTaskId ? 'Редактировать задачу' : 'Новая задача') : (editingTimeBlockId ? 'Редактировать блок' : 'Новый блок')}</h3>
+                <button type="button" className={styles.formCloseBtn} onClick={closeForm}>✕</button>
               </div>
-            </section>
+              <div className={styles.pillToggle}>
+                <button type="button" className={formType === 'task' ? styles.pillActive : ''} onClick={() => openCreateForm('task')}>Задача</button>
+                <button type="button" className={formType === 'timeBlock' ? styles.pillActive : ''} onClick={() => openCreateForm('timeBlock')}>Временной блок</button>
+              </div>
+
+              {formType === 'task' ? (
+                <form className={styles.formGrid} onSubmit={createTask}>
+                  <div className={styles.formField}>
+                    <label className={styles.formLabel} htmlFor="planner-task-title">Название задачи <span style={{ color: 'var(--error)' }}>*</span></label>
+                    <input id="planner-task-title" className={styles.formInput} value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} placeholder="Например: Подготовить отчёт" required />
+                  </div>
+                  <div className={styles.formField}>
+                    <label className={styles.formLabel} htmlFor="planner-task-desc">Описание</label>
+                    <textarea id="planner-task-desc" className={styles.formTextarea} value={taskDescription} onChange={(e) => setTaskDescription(e.target.value)} rows={3} placeholder="Краткий контекст или заметки" />
+                  </div>
+                  <div className={styles.inline2}>
+                    <div>
+                      <label className={styles.formLabel} htmlFor="planner-task-start">Желаемое начало</label>
+                      <QuarterDateTimeField dateId="planner-task-start" timeId="planner-task-start-time" value={taskPreferredStart} onChange={setTaskPreferredStart} disabledTimes={taskPreferredStartDisabledTimes} />
+                    </div>
+                    <div>
+                      <label className={styles.formLabel} htmlFor="planner-task-deadline">Дедлайн</label>
+                      <QuarterDateTimeField dateId="planner-task-deadline" timeId="planner-task-deadline-time" value={taskDeadline} onChange={setTaskDeadline} />
+                    </div>
+                  </div>
+                  <div className={styles.inline2}>
+                    <div className={styles.formField}>
+                      <label className={styles.formLabel} htmlFor="planner-task-duration">Длительность (мин)</label>
+                      <input id="planner-task-duration" className={styles.formInput} type="number" min={15} step={15} value={taskDuration} onChange={(e) => setTaskDuration(Number(e.target.value))} required />
+                    </div>
+                    <div className={styles.formField}>
+                      <label className={styles.formLabel} htmlFor="planner-task-priority">Приоритет</label>
+                      <select id="planner-task-priority" className={styles.formSelect} value={taskPriority} onChange={(e) => setTaskPriority(Number(e.target.value))}>
+                        <option value={1}>● 1 — Критический</option>
+                        <option value={2}>● 2 — Средний</option>
+                        <option value={3}>● 3 — Низкий</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className={styles.hintBox}>
+                    <span>Правило размещения</span>
+                    <strong>Задача может перемещаться до дедлайна</strong>
+                  </div>
+                  <button type="submit" className={styles.formSubmitBtn}>{editingTaskId ? 'Сохранить изменения' : 'Создать задачу'}</button>
+                </form>
+              ) : (
+                <form className={styles.formGrid} onSubmit={createTimeBlock}>
+                  <div className={styles.formField}>
+                    <label className={styles.formLabel} htmlFor="planner-block-title">Название блока <span style={{ color: 'var(--error)' }}>*</span></label>
+                    <input id="planner-block-title" className={styles.formInput} value={blockTitle} onChange={(e) => setBlockTitle(e.target.value)} placeholder="Сон / Работа / Тренировка" required />
+                  </div>
+                  <div className={styles.formField}>
+                    <label className={styles.formLabel} htmlFor="planner-block-desc">Описание</label>
+                    <textarea id="planner-block-desc" className={styles.formTextarea} value={blockDescription} onChange={(e) => setBlockDescription(e.target.value)} rows={3} placeholder="Краткий контекст" />
+                  </div>
+                  <div className={styles.inline2} style={{ gridTemplateColumns: '1fr auto' }}>
+                    <div className={styles.formField}>
+                      <label className={styles.formLabel} htmlFor="planner-block-type">Тип блока</label>
+                      <select id="planner-block-type" className={styles.formSelect} value={blockType} onChange={(e) => setBlockType(e.target.value)}>
+                        <option value="sleep">🌙 Сон</option>
+                        <option value="work">💼 Работа</option>
+                        <option value="study">📚 Учёба</option>
+                        <option value="meeting">📅 Встреча</option>
+                        <option value="personal">🙂 Личное</option>
+                        <option value="sport">🏃 Спорт</option>
+                        <option value="other">✦ Другое</option>
+                      </select>
+                    </div>
+                    <div className={styles.formField}>
+                      <label className={styles.formLabel}>Цвет блока</label>
+                      <div className={styles.colorPickerWrap}>
+                        <button
+                          type="button"
+                          className={styles.colorPickerTrigger}
+                          onClick={() => setBlockColorOpen((v) => !v)}
+                        >
+                          <span className={styles.colorPickerDot} style={{ background: blockColor }} />
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M6 9l6 6 6-6"/></svg>
+                        </button>
+                        {blockColorOpen && (
+                          <>
+                            <div className={styles.colorPickerBackdrop} onClick={() => setBlockColorOpen(false)} />
+                            <div className={styles.colorPickerPopup}>
+                              {BLOCK_COLOR_PRESETS.map((c) => (
+                                <button
+                                  key={c}
+                                  type="button"
+                                  className={`${styles.colorSwatch} ${blockColor === c ? styles.colorSwatchActive : ''}`}
+                                  style={{ background: c }}
+                                  onClick={() => { setBlockColor(c); setBlockColorOpen(false); }}
+                                  aria-label={c}
+                                />
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <label className={styles.checkbox}>
+                    <input type="checkbox" checked={blockIsFixed} onChange={(e) => setBlockIsFixed(e.target.checked)} />
+                    Фиксированный блок (нельзя сдвинуть автопланировщиком)
+                  </label>
+                  <div className={styles.inline2}>
+                    <div>
+                      <label className={styles.formLabel} htmlFor="planner-block-start">Начало</label>
+                      <QuarterDateTimeField dateId="planner-block-start" timeId="planner-block-start-time" value={blockStart} onChange={setBlockStart} required />
+                    </div>
+                    <div>
+                      <label className={styles.formLabel} htmlFor="planner-block-end">Конец</label>
+                      <QuarterDateTimeField dateId="planner-block-end" timeId="planner-block-end-time" value={blockEnd} onChange={setBlockEnd} required />
+                    </div>
+                  </div>
+                  <div className={styles.formField}>
+                    <label className={styles.formLabel} htmlFor="planner-block-repeat">Повторение</label>
+                    <select id="planner-block-repeat" className={`${styles.formSelect} ${styles.repeatSelect}`} value={blockRepeatRule} onChange={(e) => setBlockRepeatRule(e.target.value)}>
+                      <option value="none">Без повтора</option>
+                      <option value="daily">Каждый день</option>
+                      <option value="weekdays">По будням</option>
+                      <option value="weekly">Каждую неделю</option>
+                    </select>
+                  </div>
+                  <button type="submit" className={styles.formSubmitBtn}>{editingTimeBlockId ? 'Сохранить изменения' : 'Создать блок'}</button>
+                </form>
+              )}
+            </div>
           )}
-        </section>
-      ) : (
-        <section className={styles.timeline}>
-          <h3>Недельная лента плана</h3>
-          <div className={styles.list}>
-            {groupedPlannerItems.map((group) => (
-              <div key={group.key} className={styles.dayGroup}>
-                <h4 className={styles.dayTitle}>{group.title}</h4>
-                <div className={styles.dayItems}>
-                  {group.items.map((item) => (
-                    <article key={`${item.kind}-${item.id}`} className={`${styles.item} ${item.kind === 'task' ? styles.task : styles.block}`}>
-                      <h4>{item.title}</h4>
-                      <p>{item.meta}</p>
-                      {item.at && <p className={styles.timeMark}>{formatTime(item.at)}</p>}
-                      {item.kind === 'task' && (
-                        <div className={styles.actions}>
-                          <button type="button" onClick={() => void beginEditTask(item.sourceId)}>
-                            Изменить
-                          </button>
-                          <button type="button" onClick={() => void markTaskDone(item.sourceId)}>
-                            Выполнено
-                          </button>
-                          <button type="button" className={styles.danger} onClick={() => void deleteTask(item.sourceId)}>
-                            Удалить
-                          </button>
-                        </div>
-                      )}
-                    {item.kind === 'timeBlock' && (
-                      <div className={styles.actions}>
-                        <button type="button" onClick={() => beginEditTimeBlock(item.sourceId)}>
-                          Изменить
-                        </button>
-                        <button type="button" className={styles.danger} onClick={() => void deleteTimeBlock(item.sourceId)}>
-                          Удалить блок
-                        </button>
-                      </div>
-                    )}
-                    </article>
-                  ))}
-                </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PlannerSkeleton() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 0, height: '100%' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 24px', borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}>
+        <Sk w={120} h={18} />
+        <div style={{ flex: 1 }} />
+        <Sk w={140} h={32} radius={20} />
+        <Sk w={100} h={36} radius={8} />
+      </div>
+      <div style={{ margin: '16px 24px', background: 'var(--surface)', borderRadius: 'var(--radius)', padding: '16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <Sk w={120} h={14} />
+          <Sk w={80} h={30} radius={8} />
+          <Sk w={80} h={30} radius={8} />
+        </div>
+        <div style={{ display: 'flex', gap: 12 }}>
+          <Sk w={130} h={36} radius={8} />
+          <Sk w={130} h={36} radius={8} />
+          <Sk w={160} h={36} radius={8} />
+          <Sk w={110} h={36} radius={8} style={{ marginLeft: 'auto' }} />
+        </div>
+      </div>
+      <div style={{ flex: 1, margin: '0 24px 24px', background: 'var(--surface)', borderRadius: 'var(--radius)', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '10px 0 10px 44px' }}>
+          {Array.from({ length: 7 }).map((_, i) => (
+            <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+              <Sk w={24} h={11} />
+              <Sk w={28} h={28} radius={14} />
+            </div>
+          ))}
+        </div>
+        <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+          <div style={{ width: 44, flexShrink: 0, display: 'flex', flexDirection: 'column' }}>
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} style={{ height: 52, display: 'flex', alignItems: 'flex-start', paddingTop: 4, justifyContent: 'center' }}>
+                <Sk w={28} h={10} />
               </div>
             ))}
-            {plannerItems.length === 0 && <p className={styles.empty}>Пока нет элементов</p>}
           </div>
-        </section>
-      )}
-
-      <section className={styles.timeline}>
-        <h3>Запланированные слоты (ScheduleEntry)</h3>
-        <div className={styles.list}>
-          {scheduleEntries.map((entry) => (
-            <article key={entry.id} className={styles.item}>
-              <h4>
-                {translateScheduleValue(entry.entryType)} • {translateScheduleValue(entry.status)}
-              </h4>
-              <p>
-                {new Date(entry.startTime).toLocaleString('ru-RU')} - {new Date(entry.endTime).toLocaleString('ru-RU')}
-              </p>
-              <p>источник: {translateScheduleValue(entry.source)}</p>
-            </article>
+          {Array.from({ length: 7 }).map((_, di) => (
+            <div key={di} style={{ flex: 1, position: 'relative', padding: '4px 4px 0' }}>
+              {di % 2 === 0 && <Sk h={52} radius={6} style={{ position: 'absolute', top: 12, left: 4, right: 4 }} />}
+              {di % 3 === 0 && <Sk h={80} radius={6} style={{ position: 'absolute', top: di === 0 ? 72 : 24, left: 4, right: 4 }} />}
+              {di % 2 === 1 && <Sk h={36} radius={6} style={{ position: 'absolute', top: 40, left: 4, right: 4 }} />}
+            </div>
           ))}
-          {scheduleEntries.length === 0 && <p className={styles.empty}>Пока нет слотов. Запусти автопланирование, чтобы заполнить ScheduleEntry.</p>}
         </div>
-      </section>
+      </div>
     </div>
   );
 }

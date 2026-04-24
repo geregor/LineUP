@@ -66,6 +66,10 @@ export class RecommendationsService {
     private readonly scheduleService: ScheduleService,
   ) {}
 
+  countActive(userId: string) {
+    return this.prisma.recommendation.count({ where: { userId, isApplied: false } });
+  }
+
   async list(userId: string, from?: Date, to?: Date) {
     const recommendations = await this.prisma.recommendation.findMany({
       where: {

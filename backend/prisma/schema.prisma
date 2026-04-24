@@ -84,9 +84,10 @@ model User {
   passwordHash         String   @map("password_hash") @db.VarChar(255)
   name                 String   @db.VarChar(120)
   timezone             String   @default("Europe/Moscow") @db.VarChar(64)
-  notificationsEnabled Boolean @default(true) @map("notifications_enabled")
-  preferredDayStart    DateTime? @map("preferred_day_start") @db.Time(0)
-  preferredDayEnd      DateTime? @map("preferred_day_end") @db.Time(0)
+  notificationsEnabled    Boolean   @default(true) @map("notifications_enabled")
+  notificationHoursBefore Int       @default(24)   @map("notification_hours_before")
+  preferredDayStart       DateTime? @map("preferred_day_start") @db.Time(0)
+  preferredDayEnd         DateTime? @map("preferred_day_end") @db.Time(0)
   createdAt            DateTime @default(now()) @map("created_at")
   updatedAt            DateTime @updatedAt @map("updated_at")
 

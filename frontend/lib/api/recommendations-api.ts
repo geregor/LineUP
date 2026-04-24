@@ -20,6 +20,10 @@ export class RecommendationsApi {
     });
   }
 
+  count() {
+    return this.client.get<{ count: number }>('/recommendations/count');
+  }
+
   apply(id: string) {
     return this.client.post<RecommendationApplyResponse>(`/recommendations/${id}/apply`, {});
   }

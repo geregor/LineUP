@@ -1,5 +1,6 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -18,6 +19,8 @@ export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Post('register')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ auth: { ttl: 60_000, limit: 5 } })
   @ApiOperation({ summary: 'Регистрация нового пользователя' })
   @ApiCreatedResponse({ description: 'Пользователь успешно зарегистрирован', type: AuthResponseDto })
   async register(@Body() body: RegisterDto) {
@@ -26,6 +29,8 @@ export class AuthController {
   }
 
   @Post('login')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ auth: { ttl: 60_000, limit: 5 } })
   @ApiOperation({ summary: 'Логин пользователя' })
   @ApiOkResponse({ description: 'Успешный вход', type: AuthResponseDto })
   async login(@Body() body: LoginDto) {
@@ -57,6 +62,8 @@ export class AuthController {
   }
 
   @Post('password-reset/request')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ auth: { ttl: 60_000, limit: 5 } })
   @ApiOperation({ summary: 'Запросить сброс пароля по email' })
   @ApiOkResponse({ description: 'Email найден, можно переходить к смене пароля', type: SuccessResponseDto })
   async requestPasswordReset(@Body() body: PasswordResetRequestDto) {

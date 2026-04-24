@@ -10,6 +10,8 @@ import { ScheduleApi } from '@/lib/api/schedule-api';
 import { AnalyticsApi } from '@/lib/api/analytics-api';
 import { GoogleCalendarApi } from '@/lib/api/google-calendar-api';
 import { RecommendationsApi } from '@/lib/api/recommendations-api';
+import { UsersApi } from '@/lib/api/users-api';
+import { NotificationsApi } from '@/lib/api/notifications-api';
 
 export function useApiFactory() {
   const accessToken = AuthStore.getAccessToken();
@@ -18,12 +20,14 @@ export function useApiFactory() {
     const client = new HttpClient(accessToken);
     return {
       authApi: new AuthApi(client),
+      usersApi: new UsersApi(client),
       tasksApi: new TasksApi(client),
       timeBlocksApi: new TimeBlocksApi(client),
       scheduleApi: new ScheduleApi(client),
       analyticsApi: new AnalyticsApi(client),
       recommendationsApi: new RecommendationsApi(client),
       googleCalendarApi: new GoogleCalendarApi(client),
+      notificationsApi: new NotificationsApi(client),
     };
   }, [accessToken]);
 }

@@ -24,7 +24,7 @@ export class UsersService {
     });
   }
 
-  updateMe(userId: string, input: Partial<{ name: string; timezone: string; notificationsEnabled: boolean; preferredDayStart: Date | null; preferredDayEnd: Date | null }>) {
+  updateMe(userId: string, input: Partial<{ name: string; timezone: string; notificationsEnabled: boolean; notificationHoursBefore: number; preferredDayStart: Date | null; preferredDayEnd: Date | null }>) {
     return this.prisma.user.update({
       where: { id: userId },
       data: input,

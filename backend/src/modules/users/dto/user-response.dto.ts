@@ -16,6 +16,9 @@ export class UserResponseDto {
   @ApiProperty({ example: true })
   notificationsEnabled!: boolean;
 
+  @ApiProperty({ example: 24 })
+  notificationHoursBefore!: number;
+
   @ApiProperty({ example: '07:00:00', nullable: true })
   preferredDayStart!: string | null;
 
@@ -41,6 +44,9 @@ export class UserMeUpdateResponseDto {
 
   @ApiProperty({ example: true })
   notificationsEnabled!: boolean;
+
+  @ApiProperty({ example: 24 })
+  notificationHoursBefore!: number;
 
   @ApiProperty({ example: '07:00:00', nullable: true })
   preferredDayStart!: string | null;

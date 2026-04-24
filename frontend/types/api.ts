@@ -9,6 +9,7 @@ export type User = {
   name: string;
   timezone: string;
   notificationsEnabled: boolean;
+  notificationHoursBefore: number;
   preferredDayStart: string | null;
   preferredDayEnd: string | null;
   createdAt: string;

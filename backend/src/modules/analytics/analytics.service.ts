@@ -17,7 +17,7 @@ type ExpandedBlock = {
 export class AnalyticsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getWeeklySummary(userId: string, from: Date, to: Date) {
+  async getWeeklySummary(userId: string, from: Date, to: Date, tzOffsetMin: number = 0) {
     const [scheduleEntries, timeBlocks] = await Promise.all([
       this.prisma.scheduleEntry.findMany({
         where: {
@@ -81,10 +81,12 @@ export class AnalyticsService {
     const freeMinutes = Math.max(0, totalMinutes - sleepMinutes - occupiedMinutes - taskMinutes);
     const loadIndex = totalMinutes > 0 ? Number((((sleepMinutes + occupiedMinutes + taskMinutes) / totalMinutes) * 100).toFixed(2)) : 0;
 
-    const dayKeys = this.listDayKeysBetween(from, to);
+    const dayKeys = this.listDayKeysBetween(from, to, tzOffsetMin);
     const days = dayKeys.map((dayKey) => {
-      const dayStart = new Date(`${dayKey}T00:00:00`);
-      const dayEnd = new Date(`${dayKey}T23:59:59.999`);
+      // Build day boundaries in UTC that correspond to local midnight/end-of-day
+      const [y, m, d] = dayKey.split('-').map(Number);
+      const dayStart = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0) - tzOffsetMin * 60_000);
+      const dayEnd = new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999) - tzOffsetMin * 60_000);
 
       const daySleep = this.sumIntervals(
         this.normalizeIntervals(
@@ -161,16 +163,19 @@ export class AnalyticsService {
     };
   }
 
-  private listDayKeysBetween(from: Date, to: Date) {
-    const cursor = new Date(from);
-    cursor.setHours(0, 0, 0, 0);
-    const end = new Date(to);
-    end.setHours(0, 0, 0, 0);
+  private listDayKeysBetween(from: Date, to: Date, tzOffsetMin: number = 0) {
+    // Shift dates into "local time space" using UTC arithmetic, so toISOString gives local YYYY-MM-DD
+    const toLocalUtc = (d: Date) => new Date(d.getTime() + tzOffsetMin * 60_000);
+
+    const cursor = toLocalUtc(new Date(from));
+    cursor.setUTCHours(0, 0, 0, 0);
+    const end = toLocalUtc(new Date(to));
+    end.setUTCHours(0, 0, 0, 0);
     const result: string[] = [];
 
     while (cursor <= end) {
       result.push(cursor.toISOString().slice(0, 10));
-      cursor.setDate(cursor.getDate() + 1);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
 
     return result;

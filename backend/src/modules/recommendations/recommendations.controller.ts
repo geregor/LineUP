@@ -16,6 +16,16 @@ type AuthedRequest = Request & { user?: { userId: string } };
 export class RecommendationsController {
   constructor(private readonly recommendations: RecommendationsService) {}
 
+  @Get('count')
+  @ApiOperation({ summary: 'Количество активных (не применённых) рекомендаций' })
+  @ApiOkResponse({ schema: { example: { count: 3 } } })
+  async count(@Req() req: AuthedRequest) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+    const count = await this.recommendations.countActive(userId);
+    return { count };
+  }
+
   @Get()
   @ApiOperation({ summary: 'Получить список рекомендаций' })
   @ApiQuery({ name: 'from', required: false })

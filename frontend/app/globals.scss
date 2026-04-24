@@ -1,11 +1,24 @@
 :root {
-  --bg: #f2f2f2;
-  --surface: #ffffff;
-  --surface-alt: #ececec;
+  --bg: #F5F5F7;
+  --surface: #FFFFFF;
+  --surface-alt: #F0F0F0;
+  --primary: #5B6CF9;
+  --primary-dark: #4454D8;
+  --primary-tint: #EEF0FE;
   --text: #111111;
-  --muted: #666666;
-  --border: #d9d9d9;
-  --radius: 14px;
+  --text-sec: #6B6B6B;
+  --text-muted: #A3A3A3;
+  --border: #E4E4E4;
+  --radius: 16px;
+  --radius-sm: 10px;
+  --error: #E53E3E;
+  --success: #38A169;
+  --warning: #D97706;
+  --shadow: 0 2px 12px rgba(0, 0, 0, 0.07);
+  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.12);
+
+  /* Legacy alias */
+  --muted: #6B6B6B;
 }
 
 * {
@@ -16,8 +29,8 @@ html,
 body {
   margin: 0;
   padding: 0;
-  font-family: var(--font-montserrat), sans-serif;
-  background: linear-gradient(180deg, #fafafa 0%, #efefef 100%);
+  font-family: var(--font-montserrat), -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--bg);
   color: var(--text);
 }
 
@@ -31,4 +44,18 @@ input,
 select,
 textarea {
   font-family: inherit;
+}
+
+@keyframes lineup-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes lineup-pulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+@keyframes lineup-fadein {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
 }

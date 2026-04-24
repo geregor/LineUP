@@ -1,0 +1,454 @@
+/* ─── Page shell ─────────────────────────────────────────── */
+.page {
+  min-height: 100vh;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  gap: 20px;
+}
+
+/* ─── Logo ───────────────────────────────────────────────── */
+.logo {
+  font-size: 26px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--primary);
+  user-select: none;
+}
+
+.logoLine { font-weight: 700; }
+.logoUp   { font-weight: 400; }
+
+/* ─── Card ───────────────────────────────────────────────── */
+.card {
+  background: #fff;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 40px 44px;
+  width: 100%;
+  max-width: 520px;
+  animation: lineup-fadein 0.25s ease;
+}
+
+/* ─── Step dots ──────────────────────────────────────────── */
+.stepDots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 32px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+  transition: all 300ms ease;
+}
+
+.dotActive {
+  width: 28px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--primary);
+  transition: all 300ms ease;
+}
+
+.dotDone {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  transition: all 300ms ease;
+}
+
+/* ─── Step body ──────────────────────────────────────────── */
+.stepBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.stepIcon {
+  font-size: 36px;
+  line-height: 1;
+  margin-bottom: 4px;
+}
+
+.stepTitle {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.stepDesc {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-sec);
+  line-height: 1.55;
+}
+
+/* ─── Step 1: time row ───────────────────────────────────── */
+.timeRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.timeField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sec);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.timeInput {
+  height: 48px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 14px;
+  font-size: 20px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text);
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 150ms;
+  text-align: center;
+
+  &:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+}
+
+.timeSep {
+  font-size: 20px;
+  color: var(--text-muted);
+  padding-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.workHint {
+  font-size: 13px;
+  color: var(--primary);
+  font-weight: 600;
+  background: var(--primary-tint);
+  border-radius: var(--radius-sm);
+  padding: 8px 14px;
+  text-align: center;
+}
+
+/* ─── Step 2: task rows ──────────────────────────────────── */
+.taskList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.taskRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.taskRowNum {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+  width: 18px;
+  flex-shrink: 0;
+  text-align: center;
+}
+
+.taskInput {
+  flex: 1;
+  height: 40px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 12px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--text);
+  background: #fff;
+  min-width: 0;
+  transition: border-color 150ms;
+
+  &::placeholder { color: var(--text-muted); }
+  &:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+}
+
+.taskSelect {
+  height: 40px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 8px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text);
+  background: #fff;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 150ms;
+
+  &:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+}
+
+.prioritySelect {
+  width: 72px;
+}
+
+.removeBtn {
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: color 150ms, background 150ms;
+
+  &:hover {
+    color: var(--error);
+    background: #FFF5F5;
+  }
+}
+
+.addBtn {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 4px 0;
+
+  &:hover { opacity: 0.75; }
+}
+
+/* ─── Step 3: week preview ───────────────────────────────── */
+.weekPreview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+  padding: 14px 18px;
+  margin-top: 4px;
+}
+
+.weekLabel {
+  font-size: 13px;
+  color: var(--text-sec);
+  font-weight: 500;
+}
+
+.weekRange {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* ─── Spinner ────────────────────────────────────────────── */
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: lineup-spin 0.7s linear infinite;
+}
+
+/* ─── Step 3: success state ──────────────────────────────── */
+.successIcon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #ECFDF5;
+  color: var(--success);
+  font-size: 26px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.resultGrid {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.resultCell {
+  flex: 1;
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+  padding: 14px 12px;
+  text-align: center;
+}
+
+.resultNum {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1;
+  margin-bottom: 4px;
+}
+
+.resultNumWarn    { color: var(--warning); }
+.resultNumPrimary { color: var(--primary); }
+
+.resultLabel {
+  font-size: 12px;
+  color: var(--text-sec);
+}
+
+/* ─── Buttons ────────────────────────────────────────────── */
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 24px;
+  background: var(--primary);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 15px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 150ms;
+  flex-shrink: 0;
+
+  &:disabled { opacity: 0.55; cursor: not-allowed; }
+  &:hover:not(:disabled) { opacity: 0.88; }
+}
+
+.runBtn {
+  width: 100%;
+}
+
+.finishBtn {
+  width: 100%;
+  background: var(--text);
+  margin-top: 4px;
+}
+
+.ghostBtn {
+  height: 48px;
+  padding: 0 20px;
+  background: none;
+  color: var(--text-sec);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 150ms, color 150ms;
+  flex-shrink: 0;
+
+  &:hover {
+    border-color: var(--text-sec);
+    color: var(--text);
+  }
+}
+
+.btnRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+
+  .primaryBtn { flex: 1; }
+}
+
+/* ─── Error ──────────────────────────────────────────────── */
+.errorBox {
+  padding: 10px 14px;
+  border: 1px solid rgba(229, 62, 62, 0.3);
+  border-radius: var(--radius-sm);
+  background: #FFF5F5;
+  color: var(--error);
+  font-size: 13px;
+}
+
+/* ─── Footer ─────────────────────────────────────────────── */
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 32px;
+}
+
+.backLink {
+  background: none;
+  border: none;
+  color: var(--text-sec);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 0;
+
+  &:hover { color: var(--text); }
+}
+
+.footerStep {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* ─── Responsive ─────────────────────────────────────────── */
+@media (max-width: 560px) {
+  .card {
+    padding: 28px 20px;
+  }
+
+  .timeRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .timeSep {
+    display: none;
+  }
+
+  .taskRow {
+    flex-wrap: wrap;
+  }
+
+  .taskInput {
+    flex-basis: 100%;
+  }
+}
