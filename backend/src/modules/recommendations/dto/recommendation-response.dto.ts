@@ -13,6 +13,8 @@ class RecommendationImpactDto {
   @ApiProperty() conflictsAfter!: number;
   @ApiProperty() movedMinutes!: number;
   @ApiProperty() freedMinutes!: number;
+  @ApiProperty() freeMinutesBefore!: number;
+  @ApiProperty() freeMinutesAfter!: number;
 }
 
 class RecommendationTaskPreviewDto {
@@ -22,6 +24,8 @@ class RecommendationTaskPreviewDto {
   @ApiProperty() durationMin!: number;
   @ApiProperty({ nullable: true }) currentStart!: string | null;
   @ApiProperty({ nullable: true }) currentEnd!: string | null;
+  @ApiProperty({ nullable: true }) proposedStart!: string | null;
+  @ApiProperty({ nullable: true }) proposedEnd!: string | null;
 }
 
 export class RecommendationResponseDto {
@@ -46,4 +50,5 @@ export class RecommendationListResponseDto {
 export class RecommendationApplyResponseDto {
   @ApiProperty({ type: RecommendationResponseDto }) recommendation!: RecommendationResponseDto;
   @ApiProperty() appliedMutations!: number;
+  @ApiProperty({ nullable: true }) rollbackSnapshotId!: string | null;
 }

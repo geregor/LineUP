@@ -1,11 +1,11 @@
 import { HttpClient } from '@/lib/http-client';
-import { AuthResponse, SuccessResponse, User } from '@/types/api';
+import { AuthResponse, SuccessResponse, User, VerificationEmailSentResponse } from '@/types/api';
 
 export class AuthApi {
   constructor(private readonly client: HttpClient) {}
 
   register(input: { email: string; password: string; name: string; timezone?: string }) {
-    return this.client.post<AuthResponse>('/auth/register', input);
+    return this.client.post<VerificationEmailSentResponse>('/auth/register', input);
   }
 
   login(input: { email: string; password: string }) {
@@ -24,8 +24,16 @@ export class AuthApi {
     return this.client.post<SuccessResponse>('/auth/password-reset/request', input);
   }
 
-  confirmPasswordReset(input: { email: string; password: string; passwordConfirm: string }) {
+  confirmPasswordReset(input: { token: string; password: string; passwordConfirm: string }) {
     return this.client.post<SuccessResponse>('/auth/password-reset/confirm', input);
+  }
+
+  verifyEmail(input: { token: string }) {
+    return this.client.post<AuthResponse>('/auth/verify-email', input);
+  }
+
+  resendVerification(input: { email: string }) {
+    return this.client.post<SuccessResponse>('/auth/verify-email/resend', input);
   }
 
   me() {

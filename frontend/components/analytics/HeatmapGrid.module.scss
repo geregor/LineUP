@@ -1,0 +1,83 @@
+.wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 40px repeat(7, 1fr);
+  gap: 2px;
+}
+
+.cornerCell {
+  /* empty top-left corner */
+}
+
+.dayLabel {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-sec);
+  text-align: center;
+  padding-bottom: 4px;
+}
+
+.hourLabel {
+  font-size: 10px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.cell {
+  height: 20px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  cursor: default;
+  transition: border-color 100ms;
+  background: var(--border);
+}
+
+.cellHovered {
+  border-color: var(--primary);
+}
+
+.tooltip {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  z-index: 10;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legendBar {
+  display: flex;
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.legendLabel {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}

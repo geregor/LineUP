@@ -28,6 +28,7 @@ type ActiveTask = {
   deadline: Date | null;
   preferredStart: Date | null;
   createdAt: Date;
+  isSplitAllowed: boolean;
 };
 type RecommendationImpact = {
   weekLoadBefore: number;
@@ -42,8 +43,17 @@ type RecommendationImpact = {
   conflictsAfter: number;
   movedMinutes: number;
   freedMinutes: number;
+  freeMinutesBefore?: number;
+  freeMinutesAfter?: number;
 };
-type ActionMutation = { scheduleEntryId: string; taskId: string; startTime: string; endTime: string };
+type ActionMutation = {
+  scheduleEntryId: string;
+  taskId: string;
+  startTime: string;
+  endTime: string;
+  previousStartTime?: string | null;
+  previousEndTime?: string | null;
+};
 type RecommendationPayload = { mutations: ActionMutation[] };
 type RecommendationDraft = {
   type: RecommendationType;
@@ -52,7 +62,7 @@ type RecommendationDraft = {
   reason: string;
   priority: number;
   targetDate: string | null;
-  primaryTaskId: string;
+  primaryTaskId: string | null;
   impact: RecommendationImpact;
   actionPayload: RecommendationPayload;
 };
@@ -102,7 +112,7 @@ export class RecommendationsService {
 
     const [tasks, entries, timeBlocks] = await Promise.all([
       this.prisma.task.findMany({
-        where: { userId, status: { in: [TaskStatus.pending, TaskStatus.scheduled, TaskStatus.in_progress] } },
+        where: { userId, parentId: null, status: { in: [TaskStatus.pending, TaskStatus.scheduled, TaskStatus.in_progress] } },
         orderBy: [{ createdAt: 'asc' }],
       }),
       this.prisma.scheduleEntry.findMany({
@@ -111,7 +121,14 @@ export class RecommendationsService {
         orderBy: { startTime: 'asc' },
       }),
       this.prisma.timeBlock.findMany({
-        where: { userId, isActive: true, AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }] },
+        where: {
+          userId,
+          isActive: true,
+          OR: [
+            { repeatRule: { not: null } },
+            { AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }] },
+          ],
+        },
         orderBy: { startTime: 'asc' },
       }),
     ]);
@@ -126,6 +143,7 @@ export class RecommendationsService {
       deadline: task.deadline,
       preferredStart: task.preferredStart,
       createdAt: task.createdAt,
+      isSplitAllowed: task.isSplitAllowed,
     }));
 
     const expandedBlocks = this.expandBlocks(timeBlocks, from, to);
@@ -146,10 +164,16 @@ export class RecommendationsService {
 
     const summaryBefore = this.buildSummary(entries, expandedBlocks, activeTasks, from, to);
     const drafts = [
+      ...this.buildDeadlineApproachingRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
+      ...this.buildUnscheduledHighPriorityRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
+      ...this.buildOverloadedDayRecommendations(summaryBefore),
+      ...this.buildLargeUnsplitTaskRecommendations(activeTasks, summaryBefore),
+      ...this.buildNoBreaksRecommendation(expandedBlocks, summaryBefore),
+      ...this.buildFreeSlotRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
       ...this.buildMoveTaskRecommendations(scheduledTaskEntries, entries, expandedBlocks, activeTasks, from, to, summaryBefore),
       ...this.buildBufferRecommendations(scheduledTaskEntries, entries, expandedBlocks, activeTasks, from, to, summaryBefore),
       ...this.buildUnscheduledRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
-    ].sort((left, right) => right.priority - left.priority).slice(0, 6);
+    ].sort((left, right) => right.priority - left.priority).slice(0, 8);
 
     const created = await this.prisma.$transaction(
       drafts.map((item) =>
@@ -157,7 +181,7 @@ export class RecommendationsService {
           data: {
             id: randomUUID(),
             userId,
-            taskId: item.primaryTaskId,
+            taskId: item.primaryTaskId ?? undefined,
             type: item.type,
             title: item.title,
             description: item.description,
@@ -183,9 +207,16 @@ export class RecommendationsService {
 
     const payload = (recommendation.actionPayload ?? {}) as Prisma.JsonObject;
     const mutations = Array.isArray(payload.mutations) ? (payload.mutations as unknown as ActionMutation[]) : [];
-    if (mutations.length === 0) throw new ApiError('VALIDATION_ERROR', 'Для рекомендации не найден набор изменений');
 
-    await this.scheduleService.saveSnapshot(userId, 'apply_recommendation');
+    // Informational recommendations (no mutations) — just acknowledge them
+    if (mutations.length === 0) {
+      await this.prisma.recommendation.update({ where: { id: recommendation.id }, data: { isApplied: true, appliedAt: new Date() } });
+      const refreshed = await this.prisma.recommendation.findFirst({ where: { id: recommendationId, userId }, include: { task: true } });
+      const taskMap = new Map(refreshed?.task ? [[refreshed.task.id, refreshed.task]] : []);
+      return { recommendation: this.toResponse(refreshed!, taskMap), appliedMutations: 0, rollbackSnapshotId: null };
+    }
+
+    const rollbackSnapshot = await this.scheduleService.saveSnapshot(userId, 'apply_recommendation');
     await this.prisma.$transaction(async (tx) => {
       for (const mutation of mutations) {
         const startTime = new Date(mutation.startTime);
@@ -222,7 +253,317 @@ export class RecommendationsService {
 
     const refreshed = await this.prisma.recommendation.findFirst({ where: { id: recommendationId, userId }, include: { task: true } });
     const taskMap = new Map(refreshed?.task ? [[refreshed.task.id, refreshed.task]] : []);
-    return { recommendation: this.toResponse(refreshed!, taskMap), appliedMutations: mutations.length };
+    return { recommendation: this.toResponse(refreshed!, taskMap), appliedMutations: mutations.length, rollbackSnapshotId: rollbackSnapshot.id };
+  }
+
+  private buildMutation(
+    scheduleEntryId: string,
+    taskId: string,
+    startTime: Date,
+    endTime: Date,
+    previous?: { startTime: Date; endTime: Date },
+  ): ActionMutation {
+    return {
+      scheduleEntryId,
+      taskId,
+      startTime: startTime.toISOString(),
+      endTime: endTime.toISOString(),
+      previousStartTime: previous?.startTime.toISOString() ?? null,
+      previousEndTime: previous?.endTime.toISOString() ?? null,
+    };
+  }
+
+  private zeroImpact(summaryBefore: ReturnType<RecommendationsService['buildSummary']>, overrides: Partial<RecommendationImpact> = {}): RecommendationImpact {
+    return {
+      weekLoadBefore: summaryBefore.weekLoadIndex,
+      weekLoadAfter: summaryBefore.weekLoadIndex,
+      primaryDayDate: null,
+      primaryDayLoadBefore: null,
+      primaryDayLoadAfter: null,
+      secondaryDayDate: null,
+      secondaryDayLoadBefore: null,
+      secondaryDayLoadAfter: null,
+      conflictsBefore: summaryBefore.unscheduledCount,
+      conflictsAfter: summaryBefore.unscheduledCount,
+      movedMinutes: 0,
+      freedMinutes: 0,
+      freeMinutesBefore: summaryBefore.freeMinutes,
+      freeMinutesAfter: summaryBefore.freeMinutes,
+      ...overrides,
+    };
+  }
+
+  private buildDeadlineApproachingRecommendations(
+    tasks: ActiveTask[],
+    scheduledTaskEntries: ScheduledTaskEntry[],
+    entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
+    expandedBlocks: ExpandedBlock[],
+    from: Date,
+    to: Date,
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ): RecommendationDraft[] {
+    const now = new Date();
+    const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
+    const scheduledIds = new Set(scheduledTaskEntries.map((e) => e.taskId));
+    const urgentUnscheduled = tasks
+      .filter((t) => t.deadline && t.deadline > now && t.deadline.getTime() - now.getTime() <= twoDaysMs && !scheduledIds.has(t.id))
+      .sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime());
+
+    return urgentUnscheduled.slice(0, 2).map((task) => {
+      const limitTo = task.deadline! < to ? task.deadline! : to;
+      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, from, limitTo);
+      const deadlineLabel = task.deadline!.toLocaleDateString('ru-RU', { day: '2-digit', month: 'long' });
+
+      if (!placement) {
+        return {
+          type: RecommendationType.reschedule_day,
+          title: `Срочно: «${task.title}» — дедлайн ${deadlineLabel}, нет окна`,
+          description: 'Не найдено свободного окна до дедлайна. Измените дедлайн, сократите задачу или перенесите другие дела.',
+          reason: `Задача должна быть завершена до ${deadlineLabel}, но не запланирована.`,
+          priority: 1,
+          targetDate: this.toDayKey(task.deadline!),
+          primaryTaskId: task.id,
+          impact: this.zeroImpact(summaryBefore),
+          actionPayload: { mutations: [] },
+        };
+      }
+
+      const fakeEntryId = randomUUID();
+      const simulatedEntries = [...entries, { id: fakeEntryId, taskId: task.id, entryType: EntryType.task, startTime: placement.start, endTime: placement.end }];
+      const after = this.buildSummary(simulatedEntries, expandedBlocks, tasks, from, to);
+      const targetDay = this.toDayKey(placement.start);
+
+      return {
+        type: RecommendationType.reschedule_day,
+        title: `Срочно: «${task.title}» — дедлайн ${deadlineLabel}`,
+        description: `Задача не запланирована, а дедлайн через 2 дня. Найдено ближайшее доступное окно.`,
+        reason: `Дедлайн: ${deadlineLabel}. Задача не имеет временного слота.`,
+        priority: 1,
+        targetDate: targetDay,
+        primaryTaskId: task.id,
+        impact: {
+          weekLoadBefore: summaryBefore.weekLoadIndex,
+          weekLoadAfter: after.weekLoadIndex,
+          primaryDayDate: targetDay,
+          primaryDayLoadBefore: summaryBefore.days.get(targetDay)?.loadIndex ?? null,
+          primaryDayLoadAfter: after.days.get(targetDay)?.loadIndex ?? null,
+          secondaryDayDate: null, secondaryDayLoadBefore: null, secondaryDayLoadAfter: null,
+          conflictsBefore: summaryBefore.unscheduledCount,
+          conflictsAfter: after.unscheduledCount,
+          movedMinutes: task.durationMin,
+          freedMinutes: 0,
+        },
+        actionPayload: { mutations: [this.buildMutation(fakeEntryId, task.id, placement.start, placement.end)] },
+      };
+    });
+  }
+
+  private buildUnscheduledHighPriorityRecommendations(
+    tasks: ActiveTask[],
+    scheduledTaskEntries: ScheduledTaskEntry[],
+    entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
+    expandedBlocks: ExpandedBlock[],
+    from: Date,
+    to: Date,
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ): RecommendationDraft[] {
+    const scheduledIds = new Set(scheduledTaskEntries.map((e) => e.taskId));
+    const highPriorityUnscheduled = tasks
+      .filter((t) => t.priority === 3 && !scheduledIds.has(t.id))
+      .sort((a, b) => {
+        if (!!a.deadline !== !!b.deadline) return a.deadline ? -1 : 1;
+        return a.createdAt.getTime() - b.createdAt.getTime();
+      });
+
+    return highPriorityUnscheduled.slice(0, 2).map((task) => {
+      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, from, to);
+
+      if (!placement) {
+        return {
+          type: RecommendationType.reschedule_day,
+          title: `Задача с высоким приоритетом «${task.title}» не в расписании`,
+          description: 'Задача П3 не получила временной слот. Запустите автопланирование или разместите её вручную.',
+          reason: 'Задачи с приоритетом П3 должны планироваться в первую очередь.',
+          priority: 1,
+          targetDate: null,
+          primaryTaskId: task.id,
+          impact: this.zeroImpact(summaryBefore),
+          actionPayload: { mutations: [] },
+        };
+      }
+
+      const fakeEntryId = randomUUID();
+      const simulatedEntries = [...entries, { id: fakeEntryId, taskId: task.id, entryType: EntryType.task, startTime: placement.start, endTime: placement.end }];
+      const after = this.buildSummary(simulatedEntries, expandedBlocks, tasks, from, to);
+      const targetDay = this.toDayKey(placement.start);
+
+      return {
+        type: RecommendationType.reschedule_day,
+        title: `Приоритетная задача «${task.title}» — найдено окно`,
+        description: 'Задача П3 без слота в расписании. Система нашла ближайшее свободное время.',
+        reason: 'Задачи с высоким приоритетом должны быть запланированы первыми.',
+        priority: 1,
+        targetDate: targetDay,
+        primaryTaskId: task.id,
+        impact: {
+          weekLoadBefore: summaryBefore.weekLoadIndex,
+          weekLoadAfter: after.weekLoadIndex,
+          primaryDayDate: targetDay,
+          primaryDayLoadBefore: summaryBefore.days.get(targetDay)?.loadIndex ?? null,
+          primaryDayLoadAfter: after.days.get(targetDay)?.loadIndex ?? null,
+          secondaryDayDate: null, secondaryDayLoadBefore: null, secondaryDayLoadAfter: null,
+          conflictsBefore: summaryBefore.unscheduledCount,
+          conflictsAfter: after.unscheduledCount,
+          movedMinutes: task.durationMin,
+          freedMinutes: 0,
+        },
+        actionPayload: { mutations: [this.buildMutation(fakeEntryId, task.id, placement.start, placement.end)] },
+      };
+    });
+  }
+
+  private buildOverloadedDayRecommendations(
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ): RecommendationDraft[] {
+    const OVERLOAD_TASK_MINUTES = 8 * 60; // 8 hours of tasks
+    return [...summaryBefore.days.values()]
+      .filter((day) => day.taskMinutes >= OVERLOAD_TASK_MINUTES)
+      .sort((a, b) => b.taskMinutes - a.taskMinutes)
+      .slice(0, 2)
+      .map((day) => {
+        const h = Math.floor(day.taskMinutes / 60);
+        const m = day.taskMinutes % 60;
+        const timeLabel = m > 0 ? `${h} ч ${m} мин` : `${h} ч`;
+        return {
+          type: RecommendationType.reduce_load,
+          title: `Перегруженный день: ${this.formatHumanDay(day.date)}`,
+          description: `В этот день запланировано ${timeLabel} задач — это больше 8 часов. Рекомендуем перенести часть на другой день.`,
+          reason: `Длительная работа без разгрузки снижает концентрацию и качество результата.`,
+          priority: 1,
+          targetDate: day.date,
+          primaryTaskId: null,
+          impact: this.zeroImpact(summaryBefore, { primaryDayDate: day.date, primaryDayLoadBefore: day.loadIndex, primaryDayLoadAfter: day.loadIndex }),
+          actionPayload: { mutations: [] },
+        };
+      });
+  }
+
+  private buildLargeUnsplitTaskRecommendations(
+    tasks: ActiveTask[],
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ): RecommendationDraft[] {
+    const LARGE_MINUTES = 3 * 60;
+    return tasks
+      .filter((t) => t.durationMin > LARGE_MINUTES && !t.isSplitAllowed)
+      .sort((a, b) => b.durationMin - a.durationMin)
+      .slice(0, 2)
+      .map((task) => {
+        const h = Math.floor(task.durationMin / 60);
+        const m = task.durationMin % 60;
+        const timeLabel = m > 0 ? `${h} ч ${m} мин` : `${h} ч`;
+        return {
+          type: RecommendationType.split_task,
+          title: `Длинная задача «${task.title}» не разбита (${timeLabel})`,
+          description: 'Включите разбивку задачи или разделите её вручную на более короткие части для лучшей планируемости.',
+          reason: `Задачи дольше 3 часов сложнее вписывать в расписание целым блоком — они часто остаются незапланированными.`,
+          priority: 2,
+          targetDate: null,
+          primaryTaskId: task.id,
+          impact: this.zeroImpact(summaryBefore),
+          actionPayload: { mutations: [] },
+        };
+      });
+  }
+
+  private buildNoBreaksRecommendation(
+    expandedBlocks: ExpandedBlock[],
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ): RecommendationDraft[] {
+    const hasBreakTime = expandedBlocks.some((b) => b.type === TimeBlockType.personal || b.type === TimeBlockType.sport);
+    if (hasBreakTime) return [];
+    return [{
+      type: RecommendationType.add_buffer,
+      title: 'Нет личного времени или спорта на этой неделе',
+      description: 'В расписании нет блоков «Личное» или «Спорт». Добавьте регулярные перерывы для восстановления.',
+      reason: 'Непрерывная работа без отдыха увеличивает риск усталости и снижает общую продуктивность.',
+      priority: 2,
+      targetDate: null,
+      primaryTaskId: null,
+      impact: this.zeroImpact(summaryBefore),
+      actionPayload: { mutations: [] },
+    }];
+  }
+
+  private buildFreeSlotRecommendations(
+    tasks: ActiveTask[],
+    scheduledTaskEntries: ScheduledTaskEntry[],
+    entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
+    expandedBlocks: ExpandedBlock[],
+    from: Date,
+    to: Date,
+    summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
+  ): RecommendationDraft[] {
+    const FREE_SLOT_MINUTES = 120;
+    const availability = this.buildAvailabilityWindows(expandedBlocks, from, to);
+    const taskIntervals = this.normalizeIntervals(scheduledTaskEntries.map((e) => ({ start: e.startTime, end: e.endTime })));
+    const freeIntervals = this.subtractIntervals(availability, taskIntervals)
+      .filter((interval) => (interval.end.getTime() - interval.start.getTime()) / 60000 >= FREE_SLOT_MINUTES)
+      .sort((a, b) => (b.end.getTime() - b.start.getTime()) - (a.end.getTime() - a.start.getTime()));
+
+    if (freeIntervals.length === 0) return [];
+
+    const scheduledIds = new Set(scheduledTaskEntries.map((e) => e.taskId));
+    const bestSlot = freeIntervals[0];
+    const slotMinutes = Math.round((bestSlot.end.getTime() - bestSlot.start.getTime()) / 60000);
+    const slotDay = this.toDayKey(bestSlot.start);
+    const fmt = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const slotLabel = `${fmt(bestSlot.start)}–${fmt(bestSlot.end)}`;
+
+    const candidateTask = tasks
+      .filter((t) => !scheduledIds.has(t.id) && t.durationMin <= slotMinutes)
+      .sort((a, b) => b.priority - a.priority || a.durationMin - b.durationMin)[0];
+
+    if (candidateTask) {
+      const placement = { start: bestSlot.start, end: new Date(bestSlot.start.getTime() + candidateTask.durationMin * 60000) };
+      const fakeEntryId = randomUUID();
+      const simulatedEntries = [...entries, { id: fakeEntryId, taskId: candidateTask.id, entryType: EntryType.task, startTime: placement.start, endTime: placement.end }];
+      const after = this.buildSummary(simulatedEntries, expandedBlocks, tasks, from, to);
+
+      return [{
+        type: RecommendationType.move_task,
+        title: `Свободное окно ${slotLabel} — можно разместить «${candidateTask.title}»`,
+        description: `${this.formatHumanDay(slotDay)} есть незаполненное окно ${slotLabel}. Задача войдёт в него без конфликтов.`,
+        reason: `Обнаружено незаполненное окно ${Math.floor(slotMinutes / 60)} ч ${slotMinutes % 60} мин (${freeIntervals.length} всего).`,
+        priority: 2,
+        targetDate: slotDay,
+        primaryTaskId: candidateTask.id,
+        impact: {
+          weekLoadBefore: summaryBefore.weekLoadIndex,
+          weekLoadAfter: after.weekLoadIndex,
+          primaryDayDate: slotDay,
+          primaryDayLoadBefore: summaryBefore.days.get(slotDay)?.loadIndex ?? null,
+          primaryDayLoadAfter: after.days.get(slotDay)?.loadIndex ?? null,
+          secondaryDayDate: null, secondaryDayLoadBefore: null, secondaryDayLoadAfter: null,
+          conflictsBefore: summaryBefore.unscheduledCount,
+          conflictsAfter: after.unscheduledCount,
+          movedMinutes: candidateTask.durationMin,
+          freedMinutes: 0,
+        },
+        actionPayload: { mutations: [this.buildMutation(fakeEntryId, candidateTask.id, placement.start, placement.end)] },
+      }];
+    }
+
+    return [{
+      type: RecommendationType.move_task,
+      title: `Незаполненные окна в расписании: ${slotLabel}`,
+      description: `${this.formatHumanDay(slotDay)} есть свободное окно ${Math.floor(slotMinutes / 60)} ч. Уплотните расписание или добавьте новые задачи.`,
+      reason: `Найдено ${freeIntervals.length} свободных окон > 2 ч. Расписание можно оптимизировать.`,
+      priority: 2,
+      targetDate: slotDay,
+      primaryTaskId: null,
+      impact: this.zeroImpact(summaryBefore),
+      actionPayload: { mutations: [] },
+    }];
   }
 
   private buildMoveTaskRecommendations(
@@ -274,7 +615,7 @@ export class RecommendationsService {
               movedMinutes: candidate.durationMin,
               freedMinutes: candidate.durationMin,
             },
-            actionPayload: { mutations: [{ scheduleEntryId: candidate.id, taskId: candidate.taskId, startTime: placement.start.toISOString(), endTime: placement.end.toISOString() }] },
+            actionPayload: { mutations: [this.buildMutation(candidate.id, candidate.taskId, placement.start, placement.end, candidate)] },
           });
           break;
         }
@@ -343,7 +684,7 @@ export class RecommendationsService {
             movedMinutes: 15,
             freedMinutes: 0,
           },
-          actionPayload: { mutations: [{ scheduleEntryId: current.id, taskId: current.taskId, startTime: shiftedStart.toISOString(), endTime: shiftedEnd.toISOString() }] },
+          actionPayload: { mutations: [this.buildMutation(current.id, current.taskId, shiftedStart, shiftedEnd, current)] },
         });
         break;
       }
@@ -404,7 +745,7 @@ export class RecommendationsService {
           movedMinutes: task.durationMin,
           freedMinutes: 0,
         },
-        actionPayload: { mutations: [{ scheduleEntryId: fakeEntryId, taskId: task.id, startTime: placement.start.toISOString(), endTime: placement.end.toISOString() }] },
+        actionPayload: { mutations: [this.buildMutation(fakeEntryId, task.id, placement.start, placement.end)] },
       });
       break;
     }
@@ -497,6 +838,7 @@ export class RecommendationsService {
     const scheduledTaskIds = new Set(entries.filter((entry) => entry.entryType === EntryType.task && entry.taskId).map((entry) => entry.taskId!));
     return {
       weekLoadIndex: totalMinutes === 0 ? 0 : Number((((sleepMinutes + occupiedMinutes + taskMinutes) / totalMinutes) * 100).toFixed(2)),
+      freeMinutes: Math.max(0, totalMinutes - sleepMinutes - occupiedMinutes - taskMinutes),
       days,
       unscheduledCount: tasks.filter((task) => !scheduledTaskIds.has(task.id)).length,
     };
@@ -509,7 +851,16 @@ export class RecommendationsService {
     const affectedTasks = mutations.map((mutation) => {
       const task = taskMap.get(mutation.taskId) ?? recommendation.task;
       if (!task) return null;
-      return { taskId: task.id, title: task.title, priority: task.priority, durationMin: task.durationMin, currentStart: mutation.startTime ?? task.preferredStart?.toISOString() ?? null, currentEnd: mutation.endTime ?? null };
+      return {
+        taskId: task.id,
+        title: task.title,
+        priority: task.priority,
+        durationMin: task.durationMin,
+        currentStart: mutation.previousStartTime ?? task.preferredStart?.toISOString() ?? null,
+        currentEnd: mutation.previousEndTime ?? null,
+        proposedStart: mutation.startTime ?? null,
+        proposedEnd: mutation.endTime ?? null,
+      };
     }).filter((item): item is NonNullable<typeof item> => !!item);
 
     return {
@@ -536,6 +887,8 @@ export class RecommendationsService {
         conflictsAfter: Number(impact.conflictsAfter ?? 0),
         movedMinutes: Number(impact.movedMinutes ?? 0),
         freedMinutes: Number(impact.freedMinutes ?? 0),
+        freeMinutesBefore: Number(impact.freeMinutesBefore ?? 0),
+        freeMinutesAfter: Number(impact.freeMinutesAfter ?? 0),
       },
       affectedTasks,
     };

@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { EntryType, Prisma, TimeBlockType } from '@prisma/client';
+import { EntryType, Prisma } from '@prisma/client';
 import { OAuth2Client } from 'google-auth-library';
 import { randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
@@ -26,7 +26,7 @@ type GoogleUserInfo = {
 };
 
 type SyncItem = {
-  sourceType: 'time_block' | 'schedule_entry';
+  sourceType: 'schedule_entry';
   sourceId: string;
   summary: string;
   description: string;
@@ -39,11 +39,14 @@ type SyncItem = {
 
 @Injectable()
 export class GoogleCalendarService {
+  private readonly logger = new Logger(GoogleCalendarService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
     private readonly config: ConfigService,
     private readonly jwt: JwtService,
+    @Inject(forwardRef(() => AuthService))
     private readonly auth: AuthService,
   ) {}
 
@@ -85,6 +88,7 @@ export class GoogleCalendarService {
       }
 
       await this.upsertIntegration(user.id, googleUser, tokens);
+      this.registerWatch(user.id).catch((err) => this.logger.warn(`[Watch] Registration failed for user ${user.id}: ${String(err)}`));
 
       const appTokens = await this.auth.issueTokensForUser({ userId: user.id, email: user.email });
       const frontendBase = this.getFrontendBaseUrl();
@@ -101,6 +105,7 @@ export class GoogleCalendarService {
     }
 
     await this.upsertIntegration(state.userId, googleUser, tokens);
+    this.registerWatch(state.userId).catch((err) => this.logger.warn(`[Watch] Registration failed for user ${state.userId}: ${String(err)}`));
     const frontendBase = this.getFrontendBaseUrl();
     const returnPath = state.returnPath?.startsWith('/') ? state.returnPath : '/app/profile';
     const separator = returnPath.includes('?') ? '&' : '?';
@@ -131,12 +136,146 @@ export class GoogleCalendarService {
       // Ignore revoke transport failures in MVP.
     }
 
+    await this.stopWatch(userId).catch(() => {});
+
     await this.prisma.$transaction([
       this.prisma.googleCalendarEventLink.deleteMany({ where: { userId } }),
       this.prisma.googleIntegration.delete({ where: { userId } }),
     ]);
 
     return { success: true as const };
+  }
+
+  async registerWatch(userId: string): Promise<void> {
+    const webhookUrl = this.config.get<string>('GOOGLE_CALENDAR_WEBHOOK_URL');
+    if (!webhookUrl) {
+      this.logger.warn('[Watch] GOOGLE_CALENDAR_WEBHOOK_URL not set — skipping watch registration');
+      return;
+    }
+
+    const integration = await this.prisma.googleIntegration.findUnique({ where: { userId } });
+    if (!integration?.isCalendarConnected) return;
+
+    if (integration.watchChannelId && integration.watchResourceId) {
+      await this.stopWatch(userId).catch(() => {});
+    }
+
+    const accessToken = await this.ensureAccessToken(userId);
+    const channelId = randomUUID();
+    const calendarId = integration.calendarId;
+
+    const response = await this.googleRequest<{ id: string; resourceId: string; expiration: string }>(
+      accessToken,
+      `/calendars/${encodeURIComponent(calendarId)}/events/watch`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ id: channelId, type: 'web_hook', address: webhookUrl }),
+      },
+    );
+
+    await this.prisma.googleIntegration.update({
+      where: { userId },
+      data: {
+        watchChannelId: response.id,
+        watchResourceId: response.resourceId,
+        watchExpiry: new Date(Number(response.expiration)),
+      },
+    });
+
+    this.logger.log(`[Watch] Registered for user ${userId}, channel ${response.id}`);
+  }
+
+  async stopWatch(userId: string): Promise<void> {
+    const integration = await this.prisma.googleIntegration.findUnique({ where: { userId } });
+    if (!integration?.watchChannelId || !integration?.watchResourceId) return;
+
+    try {
+      const accessToken = await this.ensureAccessToken(userId);
+      await fetch('https://www.googleapis.com/calendar/v3/channels/stop', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: integration.watchChannelId, resourceId: integration.watchResourceId }),
+      });
+    } catch {
+      // Ignore — channel may already be expired or deleted
+    }
+
+    await this.prisma.googleIntegration.update({
+      where: { userId },
+      data: { watchChannelId: null, watchResourceId: null, watchExpiry: null },
+    });
+
+    this.logger.log(`[Watch] Stopped channel ${integration.watchChannelId} for user ${userId}`);
+  }
+
+  async handleWebhookNotification(channelId: string, resourceState: string): Promise<void> {
+    if (resourceState === 'sync') {
+      this.logger.log(`[Webhook] Sync handshake for channel ${channelId}`);
+      return;
+    }
+
+    const integration = await this.prisma.googleIntegration.findFirst({
+      where: { watchChannelId: channelId },
+      select: { userId: true },
+    });
+
+    if (!integration) {
+      this.logger.warn(`[Webhook] Unknown channel ID: ${channelId} — ignoring`);
+      return;
+    }
+
+    this.logger.log(`[Webhook] Change notification for user ${integration.userId}, state=${resourceState}`);
+    this.syncCalendar(integration.userId).catch((err) => {
+      this.logger.error(`[Webhook] Sync failed for user ${integration.userId}: ${String(err)}`);
+    });
+  }
+
+  async refreshExpiringWatches(): Promise<void> {
+    const threshold = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    const expiring = await this.prisma.googleIntegration.findMany({
+      where: { isCalendarConnected: true, watchExpiry: { lte: threshold } },
+      select: { userId: true, watchChannelId: true },
+    });
+
+    if (expiring.length > 0) {
+      this.logger.log(`[Watch] Renewing ${expiring.length} expiring watch(es)`);
+    }
+
+    for (const record of expiring) {
+      await this.registerWatch(record.userId).catch((err) => {
+        this.logger.error(`[Watch] Renewal failed for user ${record.userId}: ${String(err)}`);
+      });
+    }
+  }
+
+  async clearCalendar(userId: string) {
+    const integration = await this.prisma.googleIntegration.findUnique({ where: { userId } });
+    if (!integration || !integration.isCalendarConnected) {
+      throw new ApiError('VALIDATION_ERROR', 'Google Calendar is not connected');
+    }
+
+    const accessToken = await this.ensureAccessToken(userId);
+    const calendarId = integration.calendarId;
+    const links = await this.prisma.googleCalendarEventLink.findMany({ where: { userId } });
+
+    let deleted = 0;
+    for (const link of links) {
+      try {
+        await this.googleRequest(accessToken, `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(link.googleEventId)}`, {
+          method: 'DELETE',
+        });
+        deleted += 1;
+      } catch {
+        // Ignore already-deleted events
+      }
+    }
+
+    await this.prisma.googleCalendarEventLink.deleteMany({ where: { userId } });
+    await this.prisma.googleIntegration.update({ where: { userId }, data: { lastSyncedAt: new Date() } });
+
+    this.logger.log(`[Clear] Deleted ${deleted} events from Google Calendar for user ${userId}`);
+    return { deleted };
   }
 
   async syncCalendar(userId: string) {
@@ -148,9 +287,8 @@ export class GoogleCalendarService {
     const accessToken = await this.ensureAccessToken(userId);
     const calendarId = integration.calendarId;
 
-    const [user, timeBlocks, scheduleEntries, existingLinks] = await Promise.all([
+    const [user, scheduleEntries, existingLinks] = await Promise.all([
       this.users.findById(userId),
-      this.prisma.timeBlock.findMany({ where: { userId, isActive: true }, orderBy: { startTime: 'asc' } }),
       this.prisma.scheduleEntry.findMany({
         where: { userId, entryType: EntryType.task },
         include: { task: true },
@@ -161,32 +299,19 @@ export class GoogleCalendarService {
 
     const timeZone = user?.timezone ?? 'Europe/Moscow';
 
-    const items: SyncItem[] = [
-      ...timeBlocks.map((block) => ({
-        sourceType: 'time_block' as const,
-        sourceId: block.id,
-        summary: block.title,
-        description: [block.description, `Тип блока: ${block.type}`].filter(Boolean).join('\n'),
-        start: block.startTime.toISOString(),
-        end: block.endTime.toISOString(),
-        timeZone,
-        recurrence: block.repeatRule ? [`RRULE:${block.repeatRule}`] : undefined,
-        colorId: this.mapColorToGoogleColorId(block.color, block.type),
-      })),
-      ...scheduleEntries.filter((entry) => entry.task).map((entry) => ({
-        sourceType: 'schedule_entry' as const,
-        sourceId: entry.id,
-        summary: entry.task!.title,
-        description: [
-          entry.task!.description ?? '',
-          `Приоритет: ${entry.task!.priority}`,
-          `Статус: ${entry.task!.status}`,
-        ].filter(Boolean).join('\n'),
-        start: entry.startTime.toISOString(),
-        end: entry.endTime.toISOString(),
-        timeZone,
-      })),
-    ];
+    const items: SyncItem[] = scheduleEntries.filter((entry) => entry.task).map((entry) => ({
+      sourceType: 'schedule_entry' as const,
+      sourceId: entry.id,
+      summary: entry.task!.title,
+      description: [
+        entry.task!.description ?? '',
+        `Приоритет: ${entry.task!.priority}`,
+        `Статус: ${entry.task!.status}`,
+      ].filter(Boolean).join('\n'),
+      start: entry.startTime.toISOString(),
+      end: entry.endTime.toISOString(),
+      timeZone,
+    }));
 
     const existingMap = new Map(existingLinks.map((link) => [`${link.sourceType}:${link.sourceId}`, link]));
     const currentKeys = new Set(items.map((item) => `${item.sourceType}:${item.sourceId}`));
@@ -390,14 +515,6 @@ export class GoogleCalendarService {
     return body;
   }
 
-  private mapColorToGoogleColorId(color: string | null, type: TimeBlockType) {
-    if (type === TimeBlockType.sleep) return '1';
-    if (type === TimeBlockType.personal) return '2';
-    if (type === TimeBlockType.work) return '7';
-    if (!color) return undefined;
-    return '5';
-  }
-
   private createOAuthClient() {
     const redirectUri = this.getRedirectUri();
     if (!/^https?:\/\/.+/i.test(redirectUri)) {
@@ -477,7 +594,7 @@ export class GoogleCalendarService {
   }
 
   private getFrontendBaseUrl() {
-    return this.config.get<string>('FRONTEND_BASE_URL') ?? 'http://localhost:3000';
+    return this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3000';
   }
 
   private getApiOrigin() {

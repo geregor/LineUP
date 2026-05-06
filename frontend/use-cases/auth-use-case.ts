@@ -11,11 +11,19 @@ export class AuthUseCase {
     return this.authApi.register({ name, email, password });
   }
 
+  verifyEmail(token: string) {
+    return this.authApi.verifyEmail({ token });
+  }
+
+  resendVerification(email: string) {
+    return this.authApi.resendVerification({ email });
+  }
+
   requestPasswordReset(email: string) {
     return this.authApi.requestPasswordReset({ email });
   }
 
-  confirmPasswordReset(email: string, password: string, passwordConfirm: string) {
-    return this.authApi.confirmPasswordReset({ email, password, passwordConfirm });
+  confirmPasswordReset(token: string, password: string, passwordConfirm: string) {
+    return this.authApi.confirmPasswordReset({ token, password, passwordConfirm });
   }
 }

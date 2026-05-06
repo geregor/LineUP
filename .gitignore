@@ -7,6 +7,12 @@ Thumbs.db
 # Cursor
 .cursor/
 
+# Claude Code
+.claude/
+
+# Playwright MCP
+.playwright-mcp/
+
 # Node
 node_modules/
 npm-debug.log*
@@ -19,6 +25,7 @@ dist/
 coverage/
 .next/
 frontend/.next/
+frontend/tsconfig.tsbuildinfo
 
 # Env
 .env
@@ -30,3 +37,14 @@ frontend/.next/
 # Prisma artifacts
 backend/prisma/dev.db
 backend/prisma/dev.db-journal
+
+# Local task tracking
+.todo
+
+# Design assets / screenshots (not source code)
+design2_extracted/
+*.png
+*.jpg
+*.jpeg
+*.jsx.txt
+docs/.obsidian/

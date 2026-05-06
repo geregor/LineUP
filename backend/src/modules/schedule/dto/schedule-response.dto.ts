@@ -46,6 +46,55 @@ export class ScheduleEntryUpdateResponseDto {
   entry!: ScheduleEntryResponseDto;
 }
 
+export class ScheduleConflictDetailDto {
+  @ApiProperty({ example: '1ec8f894-f0ea-4ef9-b093-5d7dc4a503af' })
+  taskId!: string;
+
+  @ApiProperty({ example: 'Задача 2' })
+  taskTitle!: string;
+
+  @ApiProperty({ example: 270 })
+  durationMin!: number;
+
+  @ApiProperty({ example: '2026-03-26T13:00:00.000Z', nullable: true })
+  deadline!: string | null;
+
+  @ApiProperty({
+    example: 'DURATION_TOO_LONG',
+    enum: ['NO_FREE_SLOT', 'DEADLINE_TOO_EARLY', 'DURATION_TOO_LONG', 'BLOCKED_BY_FIXED_TIME', 'DEPENDENCY_NOT_DONE', 'OUTSIDE_WORK_HOURS'],
+  })
+  reasonCode!: string;
+
+  @ApiProperty({ example: 'Задаче нужно 4 ч 30 мин, но самое длинное свободное окно до дедлайна — 2 ч.' })
+  humanReason!: string;
+
+  @ApiProperty({ example: ['Разрешить разделение задачи', 'Уменьшить длительность'], type: [String] })
+  possibleActions!: string[];
+}
+
+class SchedulePlanningImpactDto {
+  @ApiProperty({ example: 42.5 })
+  weekLoadBefore!: number;
+
+  @ApiProperty({ example: 51.3 })
+  weekLoadAfter!: number;
+
+  @ApiProperty({ example: 3 })
+  conflictsBefore!: number;
+
+  @ApiProperty({ example: 1 })
+  conflictsAfter!: number;
+
+  @ApiProperty({ example: 420 })
+  freeMinutesBefore!: number;
+
+  @ApiProperty({ example: 300 })
+  freeMinutesAfter!: number;
+
+  @ApiProperty({ example: 4 })
+  movedTasks!: number;
+}
+
 export class ScheduleRebuildResponseDto {
   @ApiProperty({ example: 'f5b39606-fb79-42cf-ac0f-bec7d6b02132' })
   rebuildId!: string;
@@ -70,4 +119,10 @@ export class ScheduleRebuildResponseDto {
 
   @ApiProperty({ example: ['Task 2'], type: [String] })
   conflicts!: string[];
+
+  @ApiProperty({ type: ScheduleConflictDetailDto, isArray: true })
+  conflictDetails!: ScheduleConflictDetailDto[];
+
+  @ApiProperty({ type: SchedulePlanningImpactDto })
+  planningImpact!: SchedulePlanningImpactDto;
 }

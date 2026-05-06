@@ -20,4 +20,8 @@ export class GoogleCalendarApi {
   syncCalendar() {
     return this.client.post<GoogleCalendarSyncResult>('/integrations/google/calendar/sync', {});
   }
+
+  clearCalendar() {
+    return this.client.post<{ deleted: number }>('/integrations/google/calendar/clear', {});
+  }
 }

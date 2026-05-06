@@ -24,6 +24,14 @@ export function getReadableApiError(error: unknown, fallback = 'Request failed')
     return 'Неверный email или пароль.';
   }
 
+  if (code === 'FORBIDDEN' && message === 'Email not verified') {
+    return 'Подтвердите email перед входом в аккаунт.';
+  }
+
+  if (code === 'UNAUTHORIZED' && message === 'Invalid or expired verification link') {
+    return 'Ссылка недействительна или устарела';
+  }
+
   if (code === 'NOT_FOUND' && message === 'User with this email was not found') {
     return 'Пользователь с такой почтой не найден.';
   }

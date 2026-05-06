@@ -1,4 +1,4 @@
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { TaskStatus } from '@prisma/client';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -52,4 +52,16 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsBoolean()
   isSplitAllowed?: boolean;
+
+  @ApiPropertyOptional({ example: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', description: 'iCalendar RRULE string, null to remove' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  repeatRule?: string | null;
+
+  @ApiPropertyOptional({ example: ['uuid1', 'uuid2'], description: 'IDs тегов (заменяет все теги задачи)' })
+  @IsOptional()
+  @IsArray()
+  @IsUUID(undefined, { each: true })
+  tagIds?: string[];
 }

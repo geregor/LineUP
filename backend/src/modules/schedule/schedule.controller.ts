@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { Request } from 'express';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Request, Response } from 'express';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt.guard';
 import { ApiError } from '../common/errors';
@@ -22,6 +22,27 @@ type AuthedRequest = Request & { user?: { userId: string } };
 @UseGuards(JwtAuthGuard)
 export class ScheduleController {
   constructor(private readonly schedule: ScheduleService) {}
+
+  @Get('export')
+  @ApiOperation({ summary: 'Экспорт расписания в iCal' })
+  @ApiQuery({ name: 'format', required: true, example: 'ical' })
+  @ApiQuery({ name: 'from', required: true, description: 'Начало периода (ISO 8601)' })
+  @ApiQuery({ name: 'to', required: true, description: 'Конец периода (ISO 8601)' })
+  async exportICal(
+    @Req() req: AuthedRequest,
+    @Res() res: Response,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+    if (!from || !to) throw new ApiError('VALIDATION_ERROR', 'Missing from/to query params');
+
+    const ical = await this.schedule.exportICal(userId, new Date(from), new Date(to));
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="lineup-schedule.ics"');
+    res.send(ical);
+  }
 
   @Get()
   @ApiOperation({ summary: 'Получить расписание пользователя за период' })

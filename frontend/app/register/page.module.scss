@@ -203,6 +203,6 @@
 }
 
 @media (max-width: 768px) {
-  .page { flex-direction: column; }
-  .right { padding: 24px 20px; flex: unset; min-height: 100vh; }
+  .page { flex-direction: column; min-height: 100dvh; }
+  .right { padding: 24px 20px; flex: 1; min-height: 0; align-items: center; }
 }

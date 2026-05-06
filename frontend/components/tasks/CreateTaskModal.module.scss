@@ -1,0 +1,796 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: fadeIn 150ms ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.modal {
+  background: var(--surface);
+  border-radius: 20px;
+  width: 100%;
+  max-width: 540px;
+  max-height: 90vh;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+  animation: slideUp 180ms ease-out;
+  display: flex;
+  flex-direction: column;
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.modalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px 0;
+  flex-shrink: 0;
+}
+
+.modalTitle {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.modalClose {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: none;
+  border-radius: 8px;
+  color: var(--text-sec);
+  cursor: pointer;
+
+  &:hover { background: var(--bg); color: var(--text); }
+}
+
+/* ─── Tabs ────────────────────────────────────────────────── */
+.tabs {
+  display: flex;
+  gap: 0;
+  margin: 16px 24px 0;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.tab {
+  flex: 1;
+  height: 36px;
+  border: none;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  color: var(--text-sec);
+  cursor: pointer;
+  transition: all 150ms;
+
+  &:hover { background: var(--bg); color: var(--text); }
+  & + & { border-left: 1.5px solid var(--border); }
+}
+
+.tabActive {
+  background: var(--text) !important;
+  color: var(--surface) !important;
+}
+
+/* ─── Modal body (scrollable) ─────────────────────────────── */
+.modalBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+
+  &::-webkit-scrollbar { width: 5px; }
+  &::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+}
+
+/* ─── Form ────────────────────────────────────────────────── */
+.form {
+  padding: 20px 24px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.formGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.formRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.formLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-sec);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.formInput {
+  height: 40px;
+  padding: 0 12px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--text);
+  background: var(--surface);
+  outline: none;
+  transition: border-color 150ms;
+  width: 100%;
+  box-sizing: border-box;
+
+  &:focus { border-color: var(--primary); }
+}
+
+.formTextarea {
+  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--text);
+  background: var(--surface);
+  outline: none;
+  resize: vertical;
+  transition: border-color 150ms;
+  width: 100%;
+  box-sizing: border-box;
+
+  &:focus { border-color: var(--primary); }
+}
+
+.formError {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(229, 62, 62, 0.08);
+  border: 1px solid rgba(229, 62, 62, 0.3);
+  color: var(--error);
+  font-size: 13px;
+}
+
+/* ─── Segmented controls ──────────────────────────────────── */
+.segmented {
+  display: inline-flex;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.segBtn {
+  flex: 1;
+  height: 36px;
+  border: none;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  color: var(--text-sec);
+  cursor: pointer;
+  transition: all 150ms;
+  white-space: nowrap;
+
+  &:hover { background: var(--bg); color: var(--text); }
+  & + & { border-left: 1.5px solid var(--border); }
+}
+
+.segBtnActive {
+  background: var(--text) !important;
+  color: var(--surface) !important;
+}
+
+.segP3.segBtnActive { background: #E53E3E !important; color: #fff !important; }
+.segP2.segBtnActive { background: #D97706 !important; color: #fff !important; }
+.segP1.segBtnActive { background: #38A169 !important; color: #fff !important; }
+
+/* ─── Checkbox ────────────────────────────────────────────── */
+.checkLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-sec);
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkInput {
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+  accent-color: var(--primary);
+}
+
+/* ─── Form actions ────────────────────────────────────────── */
+.formActions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 24px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.cancelBtn {
+  height: 38px;
+  padding: 0 18px;
+  background: none;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text-sec);
+  cursor: pointer;
+  transition: all 150ms;
+
+  &:hover { color: var(--text); border-color: var(--text); }
+}
+
+.saveBtn {
+  height: 38px;
+  padding: 0 22px;
+  background: var(--text);
+  color: var(--surface);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 150ms;
+
+  &:hover:not(:disabled) { opacity: 0.85; }
+  &:disabled { opacity: 0.5; cursor: default; }
+}
+
+/* ─── Color picker ────────────────────────────────────────── */
+.colorPickerWrap {
+  position: relative;
+}
+
+.colorPickerTrigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--text-sec);
+  transition: border-color 150ms;
+  width: 100%;
+  box-sizing: border-box;
+
+  &:hover { border-color: var(--primary); }
+}
+
+.colorPickerDot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.colorPickerBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+}
+
+.colorPickerPopup {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 11;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(5, 24px);
+  gap: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+}
+
+.colorSwatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 100ms, border-color 100ms;
+
+  &:hover { transform: scale(1.15); }
+}
+
+.colorSwatchActive {
+  border-color: var(--text);
+}
+
+/* ─── Mobile sheet (hidden on desktop) ───────────────────── */
+.mobileSheet { display: none; }
+
+@media (max-width: 640px) {
+  /* transform overlay into plain full-screen container */
+  .overlay {
+    background: var(--bg);
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+    animation: none;
+  }
+  /* hide desktop modal */
+  .modal { display: none; }
+
+  /* full-screen sheet */
+  .mobileSheet {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    overflow: hidden;
+  }
+
+  /* iOS-style top bar */
+  .mobileTopBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    background: var(--surface);
+  }
+
+  .mobileCancel {
+    font-size: 16px;
+    color: var(--text-sec);
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-family: inherit;
+    padding: 4px 0;
+  }
+
+  .mobileTopTitle {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .mobileDone {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--primary);
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-family: inherit;
+    padding: 4px 0;
+
+    &:disabled { opacity: 0.35; cursor: not-allowed; }
+  }
+
+  /* scrollable body */
+  .mobileSheetBody {
+    flex: 1;
+    overflow-y: auto;
+  }
+
+  /* error */
+  .mobileFormError {
+    margin: 12px 16px 0;
+  }
+
+  /* title / desc inputs */
+  .mobileTitleInput {
+    display: block;
+    width: 100%;
+    padding: 20px 16px 8px;
+    font-size: 22px;
+    font-weight: 600;
+    font-family: inherit;
+    color: var(--text);
+    background: transparent;
+    border: none;
+    outline: none;
+
+    &::placeholder { color: var(--text-muted); }
+  }
+
+  .mobileDescInput {
+    display: block;
+    width: 100%;
+    padding: 0 16px 16px;
+    font-size: 15px;
+    font-family: inherit;
+    color: var(--text-sec);
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    outline: none;
+    resize: none;
+
+    &::placeholder { color: var(--text-muted); }
+  }
+
+  /* section */
+  .mobileSec {
+    padding: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .mobileSecLabel {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    color: var(--text-muted);
+    margin-bottom: 14px;
+  }
+
+  /* ── Mini calendar ── */
+  .miniCal {}
+
+  .miniCalNav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .miniCalNavBtn {
+    width: 32px;
+    height: 32px;
+    border: none;
+    background: var(--surface-alt);
+    border-radius: 8px;
+    cursor: pointer;
+    color: var(--text-sec);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .miniCalMonth {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .miniCalGrid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+  }
+
+  .miniCalDn {
+    font-size: 11px;
+    color: var(--text-muted);
+    text-align: center;
+    padding: 4px 0 6px;
+    font-weight: 500;
+  }
+
+  .miniCalDay {
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    border-radius: 50%;
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--text);
+    font-family: inherit;
+    transition: background 120ms;
+
+    &:hover { background: var(--surface-alt); }
+  }
+
+  .miniCalToday {
+    background: var(--primary-tint);
+    color: var(--primary);
+    font-weight: 700;
+  }
+
+  .miniCalSel {
+    background: var(--primary) !important;
+    color: #fff !important;
+    font-weight: 700;
+  }
+
+  /* time row */
+  .mobileTimeRow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .mobileTimeInput {
+    height: 40px;
+    padding: 0 12px;
+    border: 1.5px solid var(--border);
+    border-radius: 10px;
+    font-size: 15px;
+    font-family: inherit;
+    background: var(--surface);
+    color: var(--text);
+    outline: none;
+
+    &:focus { border-color: var(--primary); }
+  }
+
+  .mobileClearDate {
+    height: 40px;
+    padding: 0 14px;
+    border: 1.5px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    font-size: 13px;
+    font-family: inherit;
+    color: var(--text-sec);
+    cursor: pointer;
+  }
+
+  /* ── Duration stepper ── */
+  .durStepper {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .durMain {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 32px;
+  }
+
+  .durBtn {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 1.5px solid var(--border);
+    background: var(--surface);
+    font-size: 24px;
+    cursor: pointer;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: inherit;
+    line-height: 1;
+    transition: background 120ms;
+
+    &:hover { background: var(--surface-alt); }
+  }
+
+  .durDisplay {
+    text-align: center;
+    min-width: 80px;
+  }
+
+  .durNum {
+    display: block;
+    font-size: 40px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1;
+  }
+
+  .durUnit {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .durPresets {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .durPreset {
+    height: 36px;
+    padding: 0 18px;
+    border-radius: 18px;
+    border: 1.5px solid var(--border);
+    background: var(--surface);
+    font-size: 13px;
+    font-family: inherit;
+    cursor: pointer;
+    color: var(--text-sec);
+    transition: all 120ms;
+
+    &:hover { background: var(--surface-alt); }
+  }
+
+  .durPresetActive {
+    background: var(--primary) !important;
+    border-color: var(--primary) !important;
+    color: #fff !important;
+    font-weight: 700;
+  }
+
+  /* ── Priority ── */
+  .mobilePrioRow {
+    display: flex;
+    gap: 8px;
+  }
+
+  .mobilePrioBtn {
+    flex: 1;
+    height: 46px;
+    border-radius: 12px;
+    border: 1.5px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    font-size: 13px;
+    font-family: inherit;
+    color: var(--text-sec);
+    cursor: pointer;
+    font-weight: 500;
+    transition: all 120ms;
+  }
+
+  .mobilePrioBtnActive {
+    border-color: var(--primary);
+    background: var(--primary-tint);
+    color: var(--text);
+    font-weight: 700;
+  }
+
+  .mobilePrioDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .mobileSubtasksHead {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .mobileSubtasksHint {
+    margin-top: -6px;
+    color: var(--text-sec);
+    font-size: 13px;
+    line-height: 1.35;
+  }
+
+  .mobileSubtasksCounter {
+    min-width: 44px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: var(--primary-tint);
+    color: var(--primary);
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  .mobileSubtasksProgress {
+    height: 5px;
+    margin: 14px 0 12px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--surface-alt);
+
+    span {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: var(--primary);
+      transition: width 160ms ease;
+    }
+  }
+
+  .mobileSubtasksList {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mobileSubtaskItem {
+    width: 100%;
+    min-height: 46px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: background 120ms, border-color 120ms, opacity 120ms;
+
+    &:disabled {
+      cursor: wait;
+      opacity: 0.65;
+    }
+  }
+
+  .mobileSubtaskItemDone {
+    color: var(--text-sec);
+
+    span:last-child {
+      text-decoration: line-through;
+    }
+  }
+
+  .mobileSubtaskCheck {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 1.5px solid var(--border);
+    color: var(--surface);
+    background: var(--surface-alt);
+  }
+
+  .mobileSubtaskItemDone .mobileSubtaskCheck {
+    border-color: var(--success);
+    background: var(--success);
+  }
+
+  .mobileSubtasksEmpty {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px dashed var(--border);
+    color: var(--text-muted);
+    background: var(--surface);
+    font-size: 13px;
+  }
+}

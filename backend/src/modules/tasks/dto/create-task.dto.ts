@@ -1,4 +1,4 @@
-import { IsBoolean, IsDateString, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateTaskDto {
@@ -21,10 +21,11 @@ export class CreateTaskDto {
   @IsDateString()
   preferredStart?: string;
 
-  @ApiProperty({ example: 180, minimum: 1 })
+  @ApiPropertyOptional({ example: 180, minimum: 1, description: 'Не требуется для подзадач' })
+  @IsOptional()
   @IsInt()
   @Min(1)
-  durationMin!: number;
+  durationMin?: number;
 
   @ApiPropertyOptional({ example: 4, minimum: 1, maximum: 5 })
   @IsOptional()
@@ -44,4 +45,21 @@ export class CreateTaskDto {
   @IsOptional()
   @IsBoolean()
   isSplitAllowed?: boolean;
+
+  @ApiPropertyOptional({ example: 'FREQ=DAILY', description: 'iCalendar RRULE string' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  repeatRule?: string;
+
+  @ApiPropertyOptional({ example: '550e8400-e29b-41d4-a716-446655440000', description: 'ID родительской задачи' })
+  @IsOptional()
+  @IsUUID()
+  parentId?: string;
+
+  @ApiPropertyOptional({ example: ['uuid1', 'uuid2'], description: 'IDs тегов' })
+  @IsOptional()
+  @IsArray()
+  @IsUUID(undefined, { each: true })
+  tagIds?: string[];
 }

@@ -1,6 +1,7 @@
 :root {
   --bg: #F5F5F7;
   --surface: #FFFFFF;
+  --surface-rgb: 255, 255, 255;
   --surface-alt: #F0F0F0;
   --primary: #5B6CF9;
   --primary-dark: #4454D8;
@@ -21,8 +22,32 @@
   --muted: #6B6B6B;
 }
 
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg:           #0F0F11;
+  --surface:      #1A1A1F;
+  --surface-rgb:  26, 26, 31;
+  --surface-alt:  #242429;
+  --primary:      #7C85FA;
+  --primary-dark: #5B6CF9;
+  --primary-tint: #1E2040;
+  --text:         #F0F0F2;
+  --text-sec:     #9898A6;
+  --text-muted:   #5C5C70;
+  --border:       #2A2A35;
+  --error:        #FC6868;
+  --success:      #4ADE80;
+  --warning:      #FBBF24;
+  --shadow:       0 2px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg:    0 8px 32px rgba(0, 0, 0, 0.6);
+  --muted:        #9898A6;
+}
+
 * {
   box-sizing: border-box;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  &::-webkit-scrollbar { display: none; }
 }
 
 html,

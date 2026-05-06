@@ -1,21 +1,25 @@
 import { HttpClient } from '@/lib/http-client';
-import { Task } from '@/types/api';
+import { AuthStore } from '@/lib/auth-store';
+import { config } from '@/lib/config';
+import { Task, TaskDetail, TaskDependency, TaskListResponse } from '@/types/api';
 
 export class TasksApi {
   constructor(private readonly client: HttpClient) {}
 
-  list(params?: { status?: string; page?: number; limit?: number }) {
+  list(params?: { status?: string; cursor?: string; limit?: number }) {
     const q = new URLSearchParams();
-    q.set('page', String(params?.page ?? 1));
-    q.set('limit', String(params?.limit ?? 100));
+    q.set('limit', String(params?.limit ?? 50));
     if (params?.status) q.set('status', params.status);
-    return this.client.get<{ items: Task[]; meta: { page: number; limit: number; total: number } }>(
-      `/tasks?${q.toString()}`,
-    );
+    if (params?.cursor) q.set('cursor', params.cursor);
+    return this.client.get<TaskListResponse>(`/tasks?${q.toString()}`);
   }
 
   get(id: string) {
     return this.client.get<Task>(`/tasks/${id}`);
+  }
+
+  getDetail(id: string) {
+    return this.client.get<TaskDetail>(`/tasks/${id}`);
   }
 
   create(input: {
@@ -23,10 +27,13 @@ export class TasksApi {
     description?: string;
     deadline?: string;
     preferredStart?: string;
-    durationMin: number;
-    priority: number;
-    complexity: number;
-    isSplitAllowed: boolean;
+    durationMin?: number;
+    priority?: number;
+    complexity?: number;
+    isSplitAllowed?: boolean;
+    repeatRule?: string | null;
+    parentId?: string | null;
+    tagIds?: string[];
   }) {
     return this.client.post<Task>('/tasks', input);
   }
@@ -43,6 +50,8 @@ export class TasksApi {
       durationMin: number;
       complexity: number;
       isSplitAllowed: boolean;
+      repeatRule: string | null;
+      tagIds: string[];
     }>,
   ) {
     return this.client.patch<{ id: string; status?: string; priority?: number; title?: string; updatedAt: string }>(
@@ -53,5 +62,30 @@ export class TasksApi {
 
   remove(id: string) {
     return this.client.delete<{ success: true }>(`/tasks/${id}`);
+  }
+
+  listSubtasks(taskId: string) {
+    return this.client.get<{ items: Task[] }>(`/tasks/${taskId}/subtasks`);
+  }
+
+  addDependency(taskId: string, dependsOnId: string) {
+    return this.client.post<TaskDependency>(`/tasks/${taskId}/dependencies`, { dependsOnId });
+  }
+
+  removeDependency(taskId: string, dependsOnId: string) {
+    return this.client.delete<{ success: true }>(`/tasks/${taskId}/dependencies/${dependsOnId}`);
+  }
+
+  async exportCSV(): Promise<void> {
+    const token = AuthStore.getAccessToken();
+    const url = `${config.apiBaseUrl}/tasks/export?format=csv`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token ?? ''}` } });
+    if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+    const blob = await res.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'tasks.csv';
+    link.click();
+    URL.revokeObjectURL(link.href);
   }
 }

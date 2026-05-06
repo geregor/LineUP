@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Headers, HttpCode, HttpStatus, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt.guard';
@@ -92,5 +92,26 @@ export class GoogleCalendarController {
     const userId = req.user?.userId;
     if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
     return this.googleCalendar.syncCalendar(userId);
+  }
+
+  @Post('calendar/clear')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('bearer')
+  @ApiOperation({ summary: 'Удалить все события LineUP из Google Calendar' })
+  async clear(@Req() req: AuthedRequest) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+    return this.googleCalendar.clearCalendar(userId);
+  }
+
+  @Post('webhook')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Google Calendar push notification webhook (internal, no auth)' })
+  async webhook(
+    @Headers('x-goog-channel-id') channelId: string | undefined,
+    @Headers('x-goog-resource-state') resourceState: string | undefined,
+  ) {
+    if (!channelId || !resourceState) return;
+    await this.googleCalendar.handleWebhookNotification(channelId, resourceState);
   }
 }

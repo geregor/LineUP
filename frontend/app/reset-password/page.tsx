@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { HttpClient } from '@/lib/http-client';
@@ -25,15 +25,18 @@ const STRENGTH_LABELS = ['', 'Слабый', 'Средний', 'Хороший',
 export default function ResetPasswordPage() {
   const router = useRouter();
   const useCase = useMemo(() => new AuthUseCase(new AuthApi(new HttpClient())), []);
-  const [email] = useState(() => {
-    if (typeof window === 'undefined') return '';
-    return new URLSearchParams(window.location.search).get('email') ?? '';
-  });
+  const [token, setToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    setToken(new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '');
+  }, []);
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
+
+  if (token === null) return null;
 
   const strength = pwStrength(password);
   const matchState = !passwordConfirm ? null : password === passwordConfirm ? 'match' : 'mismatch';
@@ -43,7 +46,7 @@ export default function ResetPasswordPage() {
     setError(null);
     setLoading(true);
     try {
-      await useCase.confirmPasswordReset(email, password, passwordConfirm);
+      await useCase.confirmPasswordReset(token ?? '', password, passwordConfirm);
       setDone(true);
     } catch (err) {
       setError(getReadableApiError(err, 'Не удалось обновить пароль.'));
@@ -63,7 +66,22 @@ export default function ResetPasswordPage() {
 
       <div className={styles.center}>
         <div className={styles.card}>
-          {!done ? (
+          {!token ? (
+            <>
+              <div className={styles.iconCircle}>
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#E53E3E" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>
+                </svg>
+              </div>
+              <h1 className={styles.heading}>Ссылка недействительна</h1>
+              <p className={styles.description}>
+                Используйте ссылку из письма для сброса пароля. Ссылки действительны 1 час.
+              </p>
+              <Link className={styles.submitBtn} href="/forgot-password" style={{ textAlign: 'center', textDecoration: 'none' }}>
+                Запросить новую ссылку
+              </Link>
+            </>
+          ) : !done ? (
             <>
               <div className={styles.iconCircle}>
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#5B6CF9" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -76,20 +94,12 @@ export default function ResetPasswordPage() {
               </p>
               <form onSubmit={onSubmit} className={styles.form}>
                 <div className={styles.field}>
-                  <label className={styles.label}>Почта</label>
-                  <input
-                    className={`${styles.input} ${styles.inputReadonly}`}
-                    type="email"
-                    value={email}
-                    readOnly
-                  />
-                </div>
-                <div className={styles.field}>
                   <label className={styles.label} htmlFor="reset-password">Новый пароль</label>
                   <input
                     id="reset-password"
                     className={styles.input}
                     type="password"
+                    autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Минимум 8 символов"
@@ -115,6 +125,7 @@ export default function ResetPasswordPage() {
                     id="reset-password-confirm"
                     className={`${styles.input}${matchState === 'mismatch' ? ' ' + styles.inputError : ''}`}
                     type="password"
+                    autoComplete="new-password"
                     value={passwordConfirm}
                     onChange={(e) => setPasswordConfirm(e.target.value)}
                     placeholder="Повторите пароль"

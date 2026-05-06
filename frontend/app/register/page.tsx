@@ -34,6 +34,7 @@ export default function RegisterPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
 
   const useCase = useMemo(() => new AuthUseCase(new AuthApi(new HttpClient())), []);
   const strength = pwStrength(password);
@@ -49,10 +50,10 @@ export default function RegisterPage() {
 
     setLoading(true);
     try {
-      const response = await useCase.register(name, email, password);
-      AuthStore.setTokens(response.tokens);
+      await useCase.register(name, email, password);
+      AuthStore.clear();
       AuthStore.clearOnboarded();
-      router.push('/onboarding');
+      setVerificationSentTo(email);
     } catch (err) {
       setError(getReadableApiError(err, 'Не удалось создать аккаунт.'));
     } finally {
@@ -64,125 +65,142 @@ export default function RegisterPage() {
     <div className={styles.page}>
       <AuthLeft />
       <div className={styles.right}>
-        <form className={styles.card} onSubmit={onSubmit}>
-          <h1 className={styles.heading}>Создать аккаунт</h1>
-          <p className={styles.subheading}>Присоединяйтесь к LineUP</p>
+        <div className={styles.card}>
+          {!verificationSentTo ? (
+            <form onSubmit={onSubmit}>
+              <h1 className={styles.heading}>Создать аккаунт</h1>
+              <p className={styles.subheading}>Присоединяйтесь к LineUP</p>
 
-          <div className={styles.fields}>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="register-name">Имя</label>
-              <input
-                id="register-name"
-                className={styles.input}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ваше имя"
-                required
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="register-email">Почта</label>
-              <input
-                id="register-email"
-                className={styles.input}
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                required
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="register-password">Пароль</label>
-              <div className={styles.passwordWrap}>
-                <input
-                  id="register-password"
-                  className={`${styles.input} ${styles.passwordInput}`}
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Минимум 8 символов"
-                  required
-                />
-                <button
-                  type="button"
-                  className={styles.passwordToggle}
-                  onClick={() => setShowPassword((value) => !value)}
-                  aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
-                >
-                  <EyeIcon open={showPassword} />
-                </button>
-              </div>
-              {password && (
-                <div className={styles.strength}>
-                  <div className={styles.strengthBars}>
-                    {[0, 1, 2, 3].map((i) => (
-                      <div
-                        key={i}
-                        className={styles.strengthBar}
-                        style={{ background: i < strength ? STRENGTH_COLORS[strength - 1] : 'var(--border)' }}
-                      />
-                    ))}
+              <div className={styles.fields}>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="register-name">Имя</label>
+                  <input
+                    id="register-name"
+                    className={styles.input}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ваше имя"
+                    required
+                  />
+                </div>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="register-email">Почта</label>
+                  <input
+                    id="register-email"
+                    className={styles.input}
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    required
+                  />
+                </div>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="register-password">Пароль</label>
+                  <div className={styles.passwordWrap}>
+                    <input
+                      id="register-password"
+                      className={`${styles.input} ${styles.passwordInput}`}
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Минимум 8 символов"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className={styles.passwordToggle}
+                      onClick={() => setShowPassword((value) => !value)}
+                      aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                    >
+                      <EyeIcon open={showPassword} />
+                    </button>
                   </div>
-                  <span className={styles.strengthLabel} style={{ color: strength > 0 ? STRENGTH_COLORS[strength - 1] : undefined }}>
-                    Надёжность: {STRENGTH_LABELS[strength]}
-                  </span>
+                  {password && (
+                    <div className={styles.strength}>
+                      <div className={styles.strengthBars}>
+                        {[0, 1, 2, 3].map((i) => (
+                          <div
+                            key={i}
+                            className={styles.strengthBar}
+                            style={{ background: i < strength ? STRENGTH_COLORS[strength - 1] : 'var(--border)' }}
+                          />
+                        ))}
+                      </div>
+                      <span className={styles.strengthLabel} style={{ color: strength > 0 ? STRENGTH_COLORS[strength - 1] : undefined }}>
+                        Надёжность: {STRENGTH_LABELS[strength]}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="register-confirm-password">Подтверждение пароля</label>
+                  <div className={styles.passwordWrap}>
+                    <input
+                      id="register-confirm-password"
+                      className={`${styles.input} ${styles.passwordInput}`}
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Повторите пароль"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className={styles.passwordToggle}
+                      onClick={() => setShowConfirmPassword((value) => !value)}
+                      aria-label={showConfirmPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                    >
+                      <EyeIcon open={showConfirmPassword} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {error && (
+                <div className={styles.error}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                    <circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>
+                  </svg>
+                  {error}
                 </div>
               )}
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="register-confirm-password">Подтверждение пароля</label>
-              <div className={styles.passwordWrap}>
-                <input
-                  id="register-confirm-password"
-                  className={`${styles.input} ${styles.passwordInput}`}
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Повторите пароль"
-                  required
-                />
-                <button
-                  type="button"
-                  className={styles.passwordToggle}
-                  onClick={() => setShowConfirmPassword((value) => !value)}
-                  aria-label={showConfirmPassword ? 'Скрыть пароль' : 'Показать пароль'}
-                >
-                  <EyeIcon open={showConfirmPassword} />
-                </button>
-              </div>
-            </div>
-          </div>
 
-          {error && (
-            <div className={styles.error}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                <circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>
-              </svg>
-              {error}
-            </div>
+              <button className={styles.submitBtn} type="submit" disabled={loading}>
+                {loading ? (
+                  <>
+                    <svg width="16" height="16" viewBox="0 0 24 24" style={{ animation: 'lineup-spin 0.8s linear infinite', flexShrink: 0 }}>
+                      <circle cx="12" cy="12" r="10" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="3"/>
+                      <path d="M22 12a10 10 0 0 0-10-10" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round"/>
+                    </svg>
+                    Создаём аккаунт...
+                  </>
+                ) : 'Зарегистрироваться'}
+              </button>
+
+              <p className={styles.switchText}>
+                Уже есть аккаунт?{' '}
+                <Link className={styles.switchLink} href="/login">Войти</Link>
+              </p>
+              <p className={styles.legal}>
+                Регистрируясь, вы принимаете условия использования сервиса
+              </p>
+            </form>
+          ) : (
+            <>
+              <h1 className={styles.heading}>Проверьте почту</h1>
+              <p className={styles.subheading}>
+                Мы отправили письмо на <strong>{verificationSentTo}</strong>. Перейдите по ссылке из письма, чтобы подтвердить email.
+              </p>
+              <button className={styles.submitBtn} type="button" onClick={() => router.push('/login')}>
+                Перейти ко входу
+              </button>
+              <p className={styles.legal}>
+                Если письма нет во входящих, проверьте папку спам или повторите регистрацию позже.
+              </p>
+            </>
           )}
-
-          <button className={styles.submitBtn} type="submit" disabled={loading}>
-            {loading ? (
-              <>
-                <svg width="16" height="16" viewBox="0 0 24 24" style={{ animation: 'lineup-spin 0.8s linear infinite', flexShrink: 0 }}>
-                  <circle cx="12" cy="12" r="10" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="3"/>
-                  <path d="M22 12a10 10 0 0 0-10-10" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round"/>
-                </svg>
-                Создаём аккаунт...
-              </>
-            ) : 'Зарегистрироваться'}
-          </button>
-
-          <p className={styles.switchText}>
-            Уже есть аккаунт?{' '}
-            <Link className={styles.switchLink} href="/login">Войти</Link>
-          </p>
-          <p className={styles.legal}>
-            Регистрируясь, вы принимаете условия использования сервиса
-          </p>
-        </form>
+        </div>
       </div>
     </div>
   );

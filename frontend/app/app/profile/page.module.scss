@@ -15,7 +15,7 @@
   gap: 16px;
   height: 56px;
   padding: 0 24px;
-  background: #fff;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -28,26 +28,34 @@
 
 .spacer { flex: 1; }
 
-.logoutBtn {
+/* ─── Saved indicator ─────────────────────────────────── */
+.savedIndicator {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 16px;
-  background: #fff;
-  color: var(--text-sec);
-  border: 1.5px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: 13px;
+  gap: 8px;
+  font-size: 12px;
   font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: border-color 150ms, color 150ms;
+  color: var(--text-sec);
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
 
-  &:hover {
-    border-color: var(--error);
-    color: var(--error);
-  }
+.savedIndicatorVisible {
+  opacity: 1;
+}
+
+.savedDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(56, 161, 105, 0.4); }
+  50%       { box-shadow: 0 0 0 5px rgba(56, 161, 105, 0); }
 }
 
 /* ─── Content ─────────────────────────────────────────── */
@@ -56,27 +64,380 @@
   padding: 24px 32px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 8px;
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: 340px 1fr;
-  gap: 20px;
-  align-items: start;
+/* ─── Section ─────────────────────────────────────────── */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+
+  &:first-child { margin-top: 0; }
 }
 
-/* ─── Work hours card ─────────────────────────────────── */
+.sectionLabel {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-sec);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0 2px;
+}
+
+/* ─── Card ────────────────────────────────────────────── */
+.card {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .workHoursCard {
   gap: 12px;
 }
 
+.cardTitle {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cardTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* ─── User info ───────────────────────────────────────── */
+.userRow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--primary-tint);
+  color: var(--primary);
+  font-size: 20px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+.userName {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.userEmail {
+  font-size: 13px;
+  color: var(--text-sec);
+  margin-top: 3px;
+}
+
+.divider {
+  height: 1px;
+  background: var(--border);
+}
+
+/* ─── Info rows ───────────────────────────────────────── */
+.infoRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.infoLabel {
+  font-size: 13px;
+  color: var(--text-sec);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.infoValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  text-align: right;
+}
+
+/* ─── Google Calendar — connected ─────────────────────── */
+.gcHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.gcHeaderText {
+  flex: 1;
+  min-width: 0;
+}
+
+.gcTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gcEmail {
+  font-size: 13px;
+  color: var(--text-sec);
+  margin-top: 4px;
+}
+
+.connectedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(56, 161, 105, 0.15);
+  color: var(--success);
+  border: 1px solid rgba(56, 161, 105, 0.3);
+  border-radius: 20px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.disconnectBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1.5px solid rgba(229, 62, 62, 0.3);
+  color: var(--error);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 150ms, background 150ms;
+
+  &:hover {
+    background: rgba(229, 62, 62, 0.08);
+    border-color: var(--error);
+  }
+}
+
+/* ─── Sync status ─────────────────────────────────────── */
+.syncStatus {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  transition: background 200ms, border-color 200ms;
+}
+
+.syncStatusActive {
+  background: var(--primary-tint);
+  border-color: rgba(99, 102, 241, 0.2);
+}
+
+.syncDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+.syncText {
+  flex: 1;
+  min-width: 0;
+}
+
+.syncLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.syncSub {
+  font-size: 12px;
+  color: var(--text-sec);
+  margin-top: 2px;
+}
+
+/* ─── Calendar list ───────────────────────────────────── */
+.calendarList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.calendarListLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-sec);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.calendarEntry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.calendarDot {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.calendarEntryName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendarPrimaryBadge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-tint);
+  padding: 2px 8px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
+/* ─── Google Calendar — not connected ─────────────────── */
+.gcNotConnected {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: var(--shadow);
+  border: 1.5px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.gcNotConnectedBody {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+.gcNotConnectedText {
+  flex: 1;
+  min-width: 0;
+}
+
+.gcNotConnectedStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sec);
+  margin-top: 6px;
+}
+
+.statusDotOff {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.gcNotConnectedDesc {
+  font-size: 14px;
+  color: var(--text-sec);
+  line-height: 1.5;
+  margin: 12px 0 0;
+  max-width: 520px;
+}
+
+.gcFeatureList {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-sec);
+
+    svg { color: var(--success); flex-shrink: 0; }
+  }
+}
+
+.gcNotConnectedFooter {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.gcConnectBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 18px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 150ms, background 150ms;
+
+  &:hover {
+    border-color: #4285F4;
+    background: var(--bg);
+  }
+}
+
+/* ─── Unsaved badge ───────────────────────────────────── */
 .unsavedBadge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  background: #FFFBEB;
+  background: rgba(217, 119, 6, 0.12);
   border: 1px solid rgba(217, 119, 6, 0.3);
   border-radius: 20px;
   font-size: 12px;
@@ -101,13 +462,15 @@
   animation: lineup-pulse 1.5s ease-in-out infinite;
 }
 
-.workHoursHint {
+/* ─── Hint text ───────────────────────────────────────── */
+.hint {
   margin: 0;
   font-size: 13px;
   color: var(--text-sec);
   line-height: 1.5;
 }
 
+/* ─── Work hours ──────────────────────────────────────── */
 .workHoursRow {
   display: flex;
   align-items: flex-end;
@@ -138,7 +501,7 @@
   font-weight: 600;
   font-family: inherit;
   color: var(--text);
-  background: #fff;
+  background: var(--surface);
   cursor: pointer;
   transition: border-color 150ms;
   width: 120px;
@@ -170,7 +533,7 @@
   white-space: nowrap;
 }
 
-/* ─── Notification row ────────────────────────────────── */
+/* ─── Notifications ───────────────────────────────────── */
 .notifRow {
   display: flex;
   align-items: flex-end;
@@ -215,7 +578,7 @@
   gap: 7px;
   height: 40px;
   padding: 0 16px;
-  background: #fff;
+  background: var(--surface);
   color: var(--primary);
   border: 1.5px solid rgba(99, 102, 241, 0.4);
   border-radius: var(--radius-sm);
@@ -246,7 +609,7 @@
   font-weight: 600;
   font-family: inherit;
   color: var(--text);
-  background: #fff;
+  background: var(--surface);
   cursor: pointer;
   transition: border-color 150ms;
 
@@ -256,121 +619,153 @@
   }
 }
 
-/* ─── Card ────────────────────────────────────────────── */
-.card {
-  background: #fff;
-  border-radius: 16px;
-  padding: 24px;
-  box-shadow: var(--shadow);
+/* ─── Theme switcher ──────────────────────────────────── */
+.appearanceCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+}
+
+.themeSwitcher {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+}
+
+.themeChoice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 108px;
+  height: 38px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-sec);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 150ms, color 150ms, box-shadow 150ms;
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+.themeChoiceActive {
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.14);
+}
+
+/* ─── Logout row ──────────────────────────────────────── */
+.logoutRow {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: 16px;
 }
 
-.cardTitle {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.cardTitleRow {
-  display: flex;
+.logoutBtn {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-/* ─── User info ───────────────────────────────────────── */
-.userRow {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.avatar {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: var(--primary-tint);
-  color: var(--primary);
-  font-size: 20px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 18px;
+  background: var(--surface);
+  color: var(--text-sec);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
   flex-shrink: 0;
-  letter-spacing: 0.02em;
+  transition: border-color 150ms, color 150ms;
+
+  &:hover {
+    border-color: var(--error);
+    color: var(--error);
+  }
 }
 
-.userName {
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.userEmail {
-  font-size: 13px;
-  color: var(--text-sec);
-  margin-top: 2px;
-}
-
-.divider {
-  height: 1px;
-  background: var(--border);
-  margin: 0 -4px;
-}
-
-/* ─── Info rows ───────────────────────────────────────── */
-.infoRow {
+/* ─── Push block ──────────────────────────────────────── */
+.pushBlock {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 0;
-}
-
-.infoLabel {
-  font-size: 13px;
-  color: var(--text-sec);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-
-.infoValue {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  text-align: right;
-  word-break: break-all;
-}
-
-/* ─── Status chips ────────────────────────────────────── */
-.statusOn {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--success);
-}
-
-.statusOff {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-sec);
-}
-
-/* ─── Calendar hint ───────────────────────────────────── */
-.calendarHint {
-  font-size: 13px;
-  color: var(--text-sec);
-  line-height: 1.5;
-}
-
-/* ─── Actions ─────────────────────────────────────────── */
-.actions {
-  display: flex;
+  flex-direction: column;
   gap: 10px;
+}
+
+.pushBlockTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.pushRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
+.pushBadgeOn {
+  font-size: 13px;
+  font-weight: 600;
+  color: #38A169;
+  background: rgba(56, 161, 105, 0.1);
+  padding: 4px 12px;
+  border-radius: 20px;
+}
+
+.pushBadgeDenied {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 4px 12px;
+  border-radius: 20px;
+}
+
+.eodRow {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.outlineBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  background: transparent;
+  color: var(--text);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 150ms;
+
+  &:hover:not(:disabled) { border-color: var(--text-sec); }
+  &:disabled { opacity: 0.55; cursor: not-allowed; }
+}
+
+/* ─── Buttons ─────────────────────────────────────────── */
 .primaryBtn {
   display: inline-flex;
   align-items: center;
@@ -378,6 +773,53 @@
   height: 40px;
   padding: 0 18px;
   background: var(--text);
+  color: var(--surface);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 150ms;
+  white-space: nowrap;
+
+  &:disabled { opacity: 0.55; cursor: not-allowed; }
+  &:hover:not(:disabled) { opacity: 0.85; }
+}
+
+.secondaryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 150ms, background 150ms;
+  flex-shrink: 0;
+
+  &:hover:not(:disabled) {
+    border-color: var(--text-sec);
+    background: var(--bg);
+  }
+
+  &:disabled { opacity: 0.55; cursor: not-allowed; }
+}
+
+.dangerBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  background: var(--error);
   color: #fff;
   border: none;
   border-radius: var(--radius-sm);
@@ -387,27 +829,8 @@
   cursor: pointer;
   transition: opacity 150ms;
 
-  &:disabled { opacity: 0.55; cursor: not-allowed; }
-  &:hover:not(:disabled) { opacity: 0.85; }
-}
-
-.dangerBtn {
-  height: 40px;
-  padding: 0 18px;
-  background: #fff;
-  color: var(--error);
-  border: 1.5px solid rgba(229, 62, 62, 0.4);
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: border-color 150ms, background 150ms;
-
-  &:hover {
-    background: #FFF5F5;
-    border-color: var(--error);
-  }
+  &:disabled { opacity: 0.6; cursor: not-allowed; }
+  &:hover:not(:disabled) { opacity: 0.88; }
 }
 
 /* ─── Banners ─────────────────────────────────────────── */
@@ -415,7 +838,7 @@
   padding: 10px 14px;
   border: 1px solid rgba(229, 62, 62, 0.3);
   border-radius: 10px;
-  background: #FFF5F5;
+  background: rgba(229, 62, 62, 0.08);
   color: var(--error);
   font-size: 13px;
 }
@@ -424,9 +847,104 @@
   padding: 10px 14px;
   border: 1px solid rgba(56, 161, 105, 0.3);
   border-radius: 10px;
-  background: #ECFDF5;
+  background: rgba(56, 161, 105, 0.1);
   color: var(--success);
   font-size: 13px;
+}
+
+/* ─── Disconnect modal ────────────────────────────────── */
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+  padding: 16px;
+}
+
+.modal {
+  background: var(--surface);
+  border-radius: 16px;
+  width: 100%;
+  max-width: 480px;
+  padding: 28px;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modalHeader {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.modalIconWrap {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(229, 62, 62, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--error);
+}
+
+.modalTitle {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.modalSub {
+  font-size: 13px;
+  color: var(--text-sec);
+  margin-top: 2px;
+}
+
+.modalWarning {
+  background: rgba(229, 62, 62, 0.08);
+  border: 1px solid rgba(229, 62, 62, 0.15);
+  border-radius: 10px;
+  padding: 14px 16px;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.5;
+
+  ul {
+    margin: 8px 0 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+.modalCheckLabel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-sec);
+  cursor: pointer;
+}
+
+.modalCheck {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--error);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.modalFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 /* ─── Responsive ──────────────────────────────────────── */
@@ -435,7 +953,16 @@
     padding: 16px;
   }
 
-  .grid {
+  .appearanceCard {
     grid-template-columns: 1fr;
+  }
+
+  .themeSwitcher {
+    width: 100%;
+  }
+
+  .themeChoice {
+    min-width: 0;
+    width: 100%;
   }
 }

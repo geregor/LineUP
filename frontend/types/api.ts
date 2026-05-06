@@ -12,6 +12,7 @@ export type User = {
   notificationHoursBefore: number;
   preferredDayStart: string | null;
   preferredDayEnd: string | null;
+  lastEodRescheduleDate: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -19,6 +20,10 @@ export type User = {
 export type AuthResponse = {
   user: User;
   tokens: AuthTokens;
+};
+
+export type VerificationEmailSentResponse = {
+  message: string;
 };
 
 export type SuccessResponse = {
@@ -43,6 +48,13 @@ export type GoogleCalendarSyncResult = {
   syncedAt: string;
 };
 
+export type Tag = {
+  id: string;
+  userId: string;
+  name: string;
+  color: string;
+};
+
 export type Task = {
   id: string;
   userId: string;
@@ -55,10 +67,35 @@ export type Task = {
   complexity: number;
   status: string;
   isSplitAllowed: boolean;
+  isOverdue: boolean;
   scheduledMinutes: number;
+  repeatRule: string | null;
   completedAt: string | null;
+  parentId: string | null;
+  subtasksCount: number;
+  completedSubtasksCount: number;
+  tags: Pick<Tag, 'id' | 'name' | 'color'>[];
   createdAt: string;
   updatedAt: string;
+};
+
+export type TaskSubtask = {
+  id: string;
+  title: string;
+  status: string;
+  priority: number;
+  completedAt: string | null;
+};
+
+export type TaskDependency = {
+  id: string;
+  dependsOnId: string;
+  dependsOn: { id: string; title: string; status: string; priority: number };
+};
+
+export type TaskDetail = Task & {
+  subtasks: TaskSubtask[];
+  dependencies: TaskDependency[];
 };
 
 export type TimeBlock = {
@@ -93,6 +130,34 @@ export type ScheduleEntryUpdateResult = {
   entry: ScheduleEntry;
 };
 
+export type ScheduleConflictReasonCode =
+  | 'NO_FREE_SLOT'
+  | 'DEADLINE_TOO_EARLY'
+  | 'DURATION_TOO_LONG'
+  | 'BLOCKED_BY_FIXED_TIME'
+  | 'DEPENDENCY_NOT_DONE'
+  | 'OUTSIDE_WORK_HOURS';
+
+export type ScheduleConflictDetail = {
+  taskId: string;
+  taskTitle: string;
+  durationMin: number;
+  deadline: string | null;
+  reasonCode: ScheduleConflictReasonCode;
+  humanReason: string;
+  possibleActions: string[];
+};
+
+export type PlanningImpact = {
+  weekLoadBefore: number;
+  weekLoadAfter: number;
+  conflictsBefore: number;
+  conflictsAfter: number;
+  freeMinutesBefore: number;
+  freeMinutesAfter: number;
+  movedTasks: number;
+};
+
 export type ScheduleRebuildResult = {
   rebuildId: string;
   updatedEntries: number;
@@ -102,6 +167,8 @@ export type ScheduleRebuildResult = {
   strategy: 'compress' | 'break_optimized';
   slotMinutes: number;
   conflicts: string[];
+  conflictDetails: ScheduleConflictDetail[];
+  planningImpact: PlanningImpact;
 };
 
 export type ScheduleSnapshot = {
@@ -163,6 +230,8 @@ export type RecommendationImpact = {
   conflictsAfter: number;
   movedMinutes: number;
   freedMinutes: number;
+  freeMinutesBefore: number;
+  freeMinutesAfter: number;
 };
 
 export type RecommendationTaskPreview = {
@@ -172,6 +241,8 @@ export type RecommendationTaskPreview = {
   durationMin: number;
   currentStart: string | null;
   currentEnd: string | null;
+  proposedStart: string | null;
+  proposedEnd: string | null;
 };
 
 export type Recommendation = {
@@ -189,6 +260,20 @@ export type Recommendation = {
   affectedTasks: RecommendationTaskPreview[];
 };
 
+export type TagStat = {
+  tagId: string;
+  name: string;
+  color: string;
+  total: number;
+  completed: number;
+};
+
+export type TaskListResponse = {
+  items: Task[];
+  nextCursor: string | null;
+  meta: { limit: number; total: number };
+};
+
 export type RecommendationListResponse = {
   items: Recommendation[];
 };
@@ -196,4 +281,26 @@ export type RecommendationListResponse = {
 export type RecommendationApplyResponse = {
   recommendation: Recommendation;
   appliedMutations: number;
+  rollbackSnapshotId: string | null;
+};
+
+export type NotificationLog = {
+  id: string;
+  userId: string;
+  relatedTaskId: string | null;
+  relatedRecommendationId: string | null;
+  channel: string;
+  type: string;
+  title: string;
+  message: string;
+  status: string;
+  scheduledAt: string | null;
+  readAt: string | null;
+  sentAt: string | null;
+  createdAt: string;
+};
+
+export type NotificationListResponse = {
+  items: NotificationLog[];
+  unreadCount: number;
 };

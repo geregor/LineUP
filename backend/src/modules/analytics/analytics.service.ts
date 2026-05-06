@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { EntryType, TimeBlockType } from '@prisma/client';
+import { EntryType, TaskStatus, TimeBlockType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 type Interval = {
@@ -78,8 +78,9 @@ export class AnalyticsService {
       ),
     );
 
-    const freeMinutes = Math.max(0, totalMinutes - sleepMinutes - occupiedMinutes - taskMinutes);
-    const loadIndex = totalMinutes > 0 ? Number((((sleepMinutes + occupiedMinutes + taskMinutes) / totalMinutes) * 100).toFixed(2)) : 0;
+    const awakeMinutes = Math.max(1, totalMinutes - sleepMinutes);
+    const freeMinutes = Math.max(0, awakeMinutes - occupiedMinutes - taskMinutes);
+    const loadIndex = awakeMinutes > 0 ? Math.min(100, Number((((occupiedMinutes + taskMinutes) / awakeMinutes) * 100).toFixed(2))) : 0;
 
     const dayKeys = this.listDayKeysBetween(from, to, tzOffsetMin);
     const days = dayKeys.map((dayKey) => {
@@ -125,7 +126,8 @@ export class AnalyticsService {
       );
 
       const totalDayMinutes = 24 * 60;
-      const dayFree = Math.max(0, totalDayMinutes - daySleep - dayOccupied - dayTasks);
+      const awakeMinutes = Math.max(1, totalDayMinutes - daySleep);
+      const dayFree = Math.max(0, awakeMinutes - dayOccupied - dayTasks);
       const weekday = new Date(`${dayKey}T12:00:00`).toLocaleDateString('ru-RU', { weekday: 'short' });
 
       return {
@@ -136,7 +138,7 @@ export class AnalyticsService {
         occupiedMinutes: dayOccupied,
         freeMinutes: dayFree,
         personalWindowMinutes: dayPersonal,
-        loadIndex: Number((((daySleep + dayOccupied + dayTasks) / totalDayMinutes) * 100).toFixed(2)),
+        loadIndex: Math.min(100, Number((((dayOccupied + dayTasks) / awakeMinutes) * 100).toFixed(2))),
       };
     });
 
@@ -161,6 +163,160 @@ export class AnalyticsService {
       ],
       days,
     };
+  }
+
+  async getHeatmap(userId: string, from: Date, to: Date) {
+    const entries = await this.prisma.scheduleEntry.findMany({
+      where: {
+        userId,
+        AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }],
+      },
+      select: { startTime: true, endTime: true },
+    });
+
+    // weekday → count of occurrences in range (for averaging)
+    const weekdayCounts = new Array(7).fill(0);
+    const cursor = new Date(from);
+    cursor.setUTCHours(0, 0, 0, 0);
+    const end = new Date(to);
+    end.setUTCHours(23, 59, 59, 999);
+    while (cursor <= end) {
+      const jsDay = cursor.getUTCDay();
+      const weekday = jsDay === 0 ? 6 : jsDay - 1;
+      weekdayCounts[weekday]++;
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+
+    const grid = new Map<string, number>();
+
+    for (const entry of entries) {
+      const start = entry.startTime < from ? from : entry.startTime;
+      const endTime = entry.endTime > to ? to : entry.endTime;
+      const cur = new Date(start);
+      cur.setMinutes(0, 0, 0);
+
+      while (cur < endTime) {
+        const hourEnd = new Date(cur.getTime() + 3600_000);
+        const cellStart = cur < start ? start : cur;
+        const cellEnd = hourEnd > endTime ? endTime : hourEnd;
+        const minutes = Math.round((cellEnd.getTime() - cellStart.getTime()) / 60_000);
+
+        if (minutes > 0) {
+          const jsDay = cur.getDay();
+          const weekday = jsDay === 0 ? 6 : jsDay - 1;
+          const hour = cur.getHours();
+          const key = `${weekday}_${hour}`;
+          grid.set(key, (grid.get(key) ?? 0) + minutes);
+        }
+
+        cur.setTime(cur.getTime() + 3600_000);
+      }
+    }
+
+    const result: { weekday: number; hour: number; minutes: number }[] = [];
+    for (const [key, totalMinutes] of grid.entries()) {
+      const [weekdayStr, hourStr] = key.split('_');
+      const weekday = Number(weekdayStr);
+      const hour = Number(hourStr);
+      const count = weekdayCounts[weekday] || 1;
+      result.push({ weekday, hour, minutes: Math.round(totalMinutes / count) });
+    }
+
+    return result;
+  }
+
+  async getTrend(userId: string, from: Date, to: Date, groupBy: 'day' | 'week') {
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        userId,
+        status: { not: TaskStatus.cancelled },
+        OR: [
+          { deadline: { gte: from, lte: to } },
+          { completedAt: { gte: from, lte: to } },
+        ],
+      },
+      select: { deadline: true, status: true, completedAt: true },
+    });
+
+    const periods = groupBy === 'week' ? this.buildWeekPeriods(from, to) : this.buildDayPeriods(from, to);
+
+    return periods.map(({ start: pStart, end: pEnd, label }) => {
+      const completed = tasks.filter((t) => t.completedAt && t.completedAt >= pStart && t.completedAt <= pEnd).length;
+      const total = tasks.filter((t) => t.deadline && t.deadline >= pStart && t.deadline <= pEnd).length;
+      return {
+        date: label,
+        completed,
+        total,
+        completionRate: total > 0 ? Math.round((completed / total) * 100) : 0,
+      };
+    });
+  }
+
+  async getTypeDistribution(userId: string, from: Date, to: Date) {
+    const entries = await this.prisma.scheduleEntry.findMany({
+      where: {
+        userId,
+        entryType: EntryType.time_block,
+        AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }],
+      },
+      include: { timeBlock: { select: { type: true } } },
+    });
+
+    const typeMinutes = new Map<string, number>();
+
+    for (const entry of entries) {
+      if (!entry.timeBlock) continue;
+      const start = entry.startTime < from ? from : entry.startTime;
+      const end = entry.endTime > to ? to : entry.endTime;
+      const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
+      const type = entry.timeBlock.type as string;
+      typeMinutes.set(type, (typeMinutes.get(type) ?? 0) + minutes);
+    }
+
+    const total = [...typeMinutes.values()].reduce((a, b) => a + b, 0);
+
+    return [...typeMinutes.entries()]
+      .map(([type, minutes]) => ({
+        type,
+        minutes,
+        percentage: total > 0 ? Math.round((minutes / total) * 100) : 0,
+      }))
+      .sort((a, b) => b.minutes - a.minutes);
+  }
+
+  private buildDayPeriods(from: Date, to: Date) {
+    const periods: { start: Date; end: Date; label: string }[] = [];
+    const cur = new Date(from);
+    cur.setHours(0, 0, 0, 0);
+    while (cur <= to) {
+      const start = new Date(cur);
+      const end = new Date(cur);
+      end.setHours(23, 59, 59, 999);
+      const label = cur.toISOString().slice(0, 10);
+      periods.push({ start, end, label });
+      cur.setDate(cur.getDate() + 1);
+    }
+    return periods;
+  }
+
+  private buildWeekPeriods(from: Date, to: Date) {
+    const periods: { start: Date; end: Date; label: string }[] = [];
+    const cur = new Date(from);
+    cur.setHours(0, 0, 0, 0);
+    // align to Monday
+    const dayOfWeek = cur.getDay();
+    const diff = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    cur.setDate(cur.getDate() + diff);
+
+    while (cur <= to) {
+      const start = new Date(cur);
+      const end = new Date(cur);
+      end.setDate(end.getDate() + 6);
+      end.setHours(23, 59, 59, 999);
+      periods.push({ start, end: end > to ? to : end, label: start.toISOString().slice(0, 10) });
+      cur.setDate(cur.getDate() + 7);
+    }
+    return periods;
   }
 
   private listDayKeysBetween(from: Date, to: Date, tzOffsetMin: number = 0) {
@@ -287,5 +443,29 @@ export class AnalyticsService {
 
   private sumIntervals(intervals: Interval[]) {
     return intervals.reduce((sum, interval) => sum + Math.round((interval.end.getTime() - interval.start.getTime()) / 60000), 0);
+  }
+
+  async getTagStats(userId: string) {
+    const tags = await this.prisma.tag.findMany({
+      where: { userId },
+      include: {
+        taskTags: {
+          include: {
+            task: { select: { status: true } },
+          },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    return tags
+      .map((tag) => ({
+        tagId: tag.id,
+        name: tag.name,
+        color: tag.color,
+        total: tag.taskTags.length,
+        completed: tag.taskTags.filter((tt) => tt.task.status === 'done').length,
+      }))
+      .filter((s) => s.total > 0);
   }
 }

@@ -14,7 +14,7 @@
   gap: 16px;
   height: 56px;
   padding: 0 24px;
-  background: #fff;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -42,7 +42,7 @@
   padding: 8px 12px;
   border: 1.5px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #fff;
+  background: var(--surface);
   font-size: 14px;
   font-family: inherit;
   color: var(--text);
@@ -70,7 +70,7 @@
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 3px;
-  background: #fff;
+  background: var(--surface);
   flex-shrink: 0;
 }
 
@@ -94,16 +94,16 @@
 
 .presetBtnActive {
   background: var(--text);
-  color: #fff;
+  color: var(--surface);
 
   &:hover {
-    color: #fff;
+    color: var(--surface);
   }
 }
 
 /* ─── Trend card ──────────────────────────────────────── */
 .trendCard {
-  background: #fff;
+  background: var(--surface);
   border-radius: 16px;
   padding: 24px;
   box-shadow: var(--shadow);
@@ -138,12 +138,12 @@
 }
 
 .deltaUp {
-  background: #ECFDF5;
+  background: rgba(56, 161, 105, 0.1);
   color: var(--success);
 }
 
 .deltaDown {
-  background: #FFF5F5;
+  background: rgba(229, 62, 62, 0.08);
   color: var(--error);
 }
 
@@ -171,7 +171,7 @@
 }
 
 .trendSummaryCell {
-  background: #F9FAFB;
+  background: var(--surface-alt);
   border-radius: 12px;
   padding: 14px 16px;
   display: flex;
@@ -216,7 +216,7 @@
 }
 
 .metricCard {
-  background: #fff;
+  background: var(--surface);
   border-radius: 16px;
   padding: 20px 24px;
   box-shadow: var(--shadow);
@@ -291,7 +291,7 @@
 
 /* ─── Cards ───────────────────────────────────────────── */
 .card {
-  background: #fff;
+  background: var(--surface);
   border-radius: 16px;
   padding: 24px;
   box-shadow: var(--shadow);
@@ -328,7 +328,7 @@
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 3px;
-  background: #fff;
+  background: var(--surface);
   flex-shrink: 0;
 
   button {
@@ -347,7 +347,7 @@
 
 .chartModeActive {
   background: var(--text) !important;
-  color: #fff !important;
+  color: var(--surface) !important;
 }
 
 /* ─── Chart containers ────────────────────────────────── */
@@ -379,6 +379,8 @@
   justify-content: center;
   pointer-events: none;
   text-align: center;
+  transition: opacity 120ms ease;
+  max-width: 55%;
 }
 
 .doughnutCenterLabel {
@@ -401,7 +403,8 @@
 }
 
 .lineWrap {
-  min-height: 240px;
+  flex: 1;
+  min-height: 280px;
   margin-top: 16px;
 }
 
@@ -464,7 +467,7 @@
 
 /* ─── Day card ────────────────────────────────────────── */
 .dayCard {
-  background: #fff;
+  background: var(--surface);
   border-radius: 16px;
   padding: 16px 20px;
   box-shadow: var(--shadow);
@@ -500,7 +503,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: #FFFBEB;
+  background: rgba(217, 119, 6, 0.08);
   color: var(--warning);
   padding: 2px 8px;
   border-radius: 20px;
@@ -530,7 +533,7 @@
   display: flex;
   align-items: center;
   padding: 8px 0;
-  border-bottom: 1px solid #F0F0F0;
+  border-bottom: 1px solid var(--border);
 
   &:last-child {
     border-bottom: none;
@@ -580,7 +583,7 @@
   padding: 12px 16px;
   border: 1px solid rgba(229, 62, 62, 0.3);
   border-radius: 12px;
-  background: #FFF5F5;
+  background: rgba(229, 62, 62, 0.08);
   color: var(--error);
   font-size: 14px;
 }
@@ -600,6 +603,111 @@
   color: var(--text-muted);
 }
 
+/* ─── Enhanced analytics section ─────────────────────── */
+.enhancedSection {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.sectionTitle {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.periodBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.periodLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-sec);
+}
+
+.periodBtns {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  background: var(--surface);
+}
+
+.periodBtn {
+  border: 0;
+  background: transparent;
+  color: var(--text-sec);
+  border-radius: 8px;
+  padding: 6px 16px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  transition: all 150ms;
+  white-space: nowrap;
+
+  &:hover { color: var(--text); }
+}
+
+.periodBtnActive {
+  background: var(--text);
+  color: var(--surface);
+
+  &:hover { color: var(--surface); }
+}
+
+.trendSection {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.chartsGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+.chartCard {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.chartCardTitle {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.chartCardSub {
+  font-size: 13px;
+  color: var(--text-sec);
+  margin: 2px 0 0;
+}
+
+.skeletonChart {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 /* ─── Responsive ──────────────────────────────────────── */
 @media (max-width: 1200px) {
   .metrics {
@@ -613,33 +721,291 @@
   .daysGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-}
 
-@media (max-width: 900px) {
-  .content {
-    padding: 16px;
-  }
-
-  .daysGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .topBar {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 12px 16px;
-    gap: 8px;
-  }
-
-  .dateRange {
-    width: 100%;
-    flex-wrap: wrap;
-  }
-}
-
-@media (max-width: 600px) {
-  .metrics,
-  .daysGrid {
+  .chartsGrid {
     grid-template-columns: 1fr;
   }
 }
+
+/* ─── Mobile analytics view ───────────────────────────── */
+.mobileAnalyticsPage { display: none; }
+
+@media (max-width: 900px) {
+  .page { display: none; }
+
+  .mobileAnalyticsPage {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    background: var(--bg);
+    padding-bottom: 80px;
+  }
+
+  .mobileAnalyticsHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .mobileAnalyticsTitle {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .mobilePeriodTabs {
+    display: flex;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mobilePeriodTab {
+    flex: 1;
+    height: 34px;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    font-size: 14px;
+    font-weight: 500;
+    font-family: inherit;
+    color: var(--text-sec);
+    cursor: pointer;
+    transition: all 120ms;
+    &:hover { background: var(--surface-alt); }
+  }
+
+  .mobilePeriodTabActive {
+    background: var(--primary) !important;
+    color: #fff !important;
+    font-weight: 700;
+  }
+
+  .mobileAnalyticsBody {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .mobileAnalyticsLoading {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 40px;
+    font-size: 14px;
+  }
+
+  /* Hero card */
+  .mobileHeroCard {
+    background: var(--primary);
+    border-radius: 16px;
+    padding: 20px 22px;
+    color: #fff;
+  }
+
+  .mobileHeroLabel {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    opacity: 0.8;
+    margin-bottom: 8px;
+  }
+
+  .mobileHeroValue {
+    font-size: 52px;
+    font-weight: 800;
+    line-height: 1;
+    margin-bottom: 8px;
+  }
+
+  .mobileHeroSub {
+    font-size: 13px;
+    opacity: 0.85;
+  }
+
+  /* Metric grid */
+  .mobileMetricGrid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+
+    > :nth-child(3) { grid-column: 1 / -1; }
+  }
+
+  .mobileMetricCard {
+    background: var(--surface);
+    border-radius: 14px;
+    padding: 14px;
+  }
+
+  .mobileMetricLabel {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+
+  .mobileMetricValue {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 2px;
+  }
+
+  .mobileMetricSub {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* Bar chart */
+  .mobileChartCard {
+    background: var(--surface);
+    border-radius: 14px;
+    padding: 16px;
+  }
+
+  .mobileChartHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+
+  .mobileChartTitle {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .mobileChartPeriod {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .mobileBarChart {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    height: 130px;
+  }
+
+  .mobileBarCol {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    height: 100%;
+    justify-content: flex-end;
+  }
+
+  .mobileBarPeak {
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--primary);
+  }
+
+  .mobileBarTrack {
+    width: 100%;
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+  }
+
+  .mobileBar {
+    width: 100%;
+    border-radius: 4px 4px 0 0;
+    background: #C7CCFD;
+    transition: height 300ms ease;
+    min-height: 4px;
+  }
+
+  .mobileBarHighest { background: var(--primary); }
+
+  .mobileBarLabel {
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+}
+
+
+/* ─── Last planning impact ───────────────────────────── */
+.lastPlanningCard {
+  background: linear-gradient(135deg, var(--surface), color-mix(in srgb, var(--primary-tint) 55%, var(--surface)));
+  border: 1px solid rgba(91, 108, 249, 0.22);
+  border-radius: 18px;
+  padding: 22px 24px;
+  box-shadow: var(--shadow);
+}
+
+.lastPlanningHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.lastPlanningBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lastPlanningGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lastPlanningMetric {
+  min-height: 110px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lastPlanningMetric span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.lastPlanningMetric strong {
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1.15;
+}
+
+.lastPlanningMetric small {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.goodDelta { color: var(--success); }
+.warnDelta { color: var(--warning); }
+.neutralDelta { color: var(--text-muted); }
+

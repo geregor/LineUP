@@ -1,10 +1,18 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { EntrySource, EntryType, Prisma, TaskStatus, TimeBlockType } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 
 type RebuildStrategy = 'compress' | 'break_optimized';
+type ConflictReasonCode =
+  | 'NO_FREE_SLOT'
+  | 'DEADLINE_TOO_EARLY'
+  | 'DURATION_TOO_LONG'
+  | 'BLOCKED_BY_FIXED_TIME'
+  | 'DEPENDENCY_NOT_DONE'
+  | 'OUTSIDE_WORK_HOURS';
 
 type Interval = {
   start: Date;
@@ -19,6 +27,17 @@ type TaskCandidate = {
   deadline: Date | null;
   preferredStart: Date | null;
   createdAt: Date;
+  dependencies: Array<{ id: string; title: string; status: TaskStatus }>;
+};
+
+type ScheduleConflictDetail = {
+  taskId: string;
+  taskTitle: string;
+  durationMin: number;
+  deadline: string | null;
+  reasonCode: ConflictReasonCode;
+  humanReason: string;
+  possibleActions: string[];
 };
 
 type ExpandedBlock = {
@@ -30,11 +49,29 @@ type ExpandedBlock = {
   end: Date;
 };
 
+type WorkHours = {
+  startHour: number;
+  startMinute: number;
+  endHour: number;
+  endMinute: number;
+  timezone: string;
+};
+
 type SnapshotSummary = {
   id: string;
   createdByAction: string;
   createdAt: string;
   itemsCount: number;
+};
+
+type PlanningImpact = {
+  weekLoadBefore: number;
+  weekLoadAfter: number;
+  conflictsBefore: number;
+  conflictsAfter: number;
+  freeMinutesBefore: number;
+  freeMinutesAfter: number;
+  movedTasks: number;
 };
 
 type SnapshotItemRecord = {
@@ -52,7 +89,10 @@ const SLOT_MINUTES = 15;
 
 @Injectable()
 export class ScheduleService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly eventEmitter: EventEmitter2,
+  ) {}
 
   list(userId: string, from: Date, to: Date) {
     return this.prisma.scheduleEntry.findMany({
@@ -62,6 +102,50 @@ export class ScheduleService {
       },
       orderBy: { startTime: 'asc' },
     });
+  }
+
+  async exportICal(userId: string, from: Date, to: Date): Promise<string> {
+    const entries = await this.prisma.scheduleEntry.findMany({
+      where: {
+        userId,
+        AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }],
+      },
+      include: {
+        task: { select: { title: true, description: true } },
+        timeBlock: { select: { title: true, type: true } },
+      },
+      orderBy: { startTime: 'asc' },
+    });
+
+    const toICalDate = (d: Date) =>
+      d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+
+    const now = toICalDate(new Date());
+
+    const vevents = entries.map((e) => {
+      const summary = e.task?.title ?? e.timeBlock?.title ?? 'Блок времени';
+      const description = e.task?.description ?? e.timeBlock?.type ?? '';
+      return [
+        'BEGIN:VEVENT',
+        `UID:${e.id}@lineup.app`,
+        `DTSTAMP:${now}`,
+        `DTSTART:${toICalDate(e.startTime)}`,
+        `DTEND:${toICalDate(e.endTime)}`,
+        `SUMMARY:${summary.replace(/[\\;,]/g, (c) => '\\' + c)}`,
+        ...(description ? [`DESCRIPTION:${description.replace(/[\\;,\n]/g, (c) => c === '\n' ? '\\n' : '\\' + c)}`] : []),
+        'END:VEVENT',
+      ].join('\r\n');
+    });
+
+    return [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//LineUP//LineUP Scheduler//RU',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      ...vevents,
+      'END:VCALENDAR',
+    ].join('\r\n');
   }
 
   async updateEntry(
@@ -122,34 +206,82 @@ export class ScheduleService {
   ) {
     await this.saveSnapshot(userId, 'manual_rebuild');
 
-    const [tasks, timeBlocks] = await Promise.all([
+    const [tasks, timeBlocks, existingScheduleEntries, user] = await Promise.all([
       this.prisma.task.findMany({
         where: {
           userId,
+          parentId: null,
           status: { in: [TaskStatus.pending, TaskStatus.scheduled, TaskStatus.in_progress] },
         },
+        include: { dependencies: { select: { dependsOnId: true, dependsOn: { select: { title: true, status: true } } } } },
         orderBy: [{ createdAt: 'asc' }],
       }),
       this.prisma.timeBlock.findMany({
         where: {
           userId,
           isActive: true,
+          OR: [
+            { repeatRule: { not: null } },
+            { AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }] },
+          ],
+        },
+        orderBy: { startTime: 'asc' },
+      }),
+      this.prisma.scheduleEntry.findMany({
+        where: {
+          userId,
           AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }],
         },
         orderBy: { startTime: 'asc' },
       }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          timezone: true,
+          preferredDayStart: true,
+          preferredDayEnd: true,
+        },
+      }),
     ]);
 
     const expandedBlocks = this.expandBlocks(timeBlocks, from, to);
-    const taskCandidates = tasks.map<TaskCandidate>((task) => ({
-      id: task.id,
-      title: task.title,
-      priority: task.priority,
-      durationMin: task.durationMin,
-      deadline: task.deadline,
-      preferredStart: task.preferredStart,
-      createdAt: task.createdAt,
-    }));
+    const beforeSummary = this.summarizeSchedule(existingScheduleEntries, expandedBlocks, from, to);
+    const taskCandidates: TaskCandidate[] = [];
+    for (const task of tasks) {
+      const dependencies = (task as any).dependencies?.map((d: { dependsOnId: string; dependsOn: { title: string; status: TaskStatus } }) => ({
+        id: d.dependsOnId,
+        title: d.dependsOn.title,
+        status: d.dependsOn.status,
+      })) ?? [];
+      if (!task.repeatRule) {
+        taskCandidates.push({
+          id: task.id,
+          title: task.title,
+          priority: task.priority,
+          durationMin: task.durationMin,
+          deadline: task.deadline,
+          preferredStart: task.preferredStart,
+          createdAt: task.createdAt,
+          dependencies,
+        });
+      } else {
+        const anchor = task.preferredStart ?? from;
+        const anchorEnd = new Date(anchor.getTime() + task.durationMin * 60_000);
+        const occurrences = this.expandOccurrences(anchor, anchorEnd, task.repeatRule, from, to);
+        for (const occ of occurrences) {
+          taskCandidates.push({
+            id: task.id,
+            title: task.title,
+            priority: task.priority,
+            durationMin: task.durationMin,
+            deadline: task.deadline,
+            preferredStart: occ.start,
+            createdAt: task.createdAt,
+            dependencies,
+          });
+        }
+      }
+    }
 
     const sortedTasks = [...taskCandidates].sort((left, right) => {
       if (!!left.deadline !== !!right.deadline) return left.deadline ? -1 : 1;
@@ -166,32 +298,68 @@ export class ScheduleService {
       return left.createdAt.getTime() - right.createdAt.getTime();
     });
 
-    const availabilityWindows = this.buildAvailabilityWindows(expandedBlocks, from, to);
+    const workHours = this.resolveWorkHours(user);
+    const availabilityWindows = this.buildAvailabilityWindows(expandedBlocks, from, to, workHours);
     const scheduledEntries: Prisma.ScheduleEntryCreateManyInput[] = [];
     const taskPlacements: Interval[] = [];
     const conflicts: string[] = [];
+    const conflictDetails: ScheduleConflictDetail[] = [];
+    const scheduledEndByTaskId = new Map<string, Date>();
 
-    for (const task of sortedTasks) {
-      const placement = this.findPlacement(task, availabilityWindows, taskPlacements, from, to, strategy, breakDurationMin);
+    // Multi-pass: tasks with unresolved dependencies are deferred to the next pass
+    const remaining = [...sortedTasks];
+    for (let pass = 0; pass < 3 && remaining.length > 0; pass++) {
+      const deferred: TaskCandidate[] = [];
 
-      if (!placement) {
-        conflicts.push(task.title);
-        continue;
+      for (const task of remaining) {
+        const unresolvedDependencies = task.dependencies.filter((dependency) =>
+          dependency.status !== TaskStatus.done && !scheduledEndByTaskId.has(dependency.id),
+        );
+        const allDepsScheduled = unresolvedDependencies.length === 0;
+        if (!allDepsScheduled && pass < 2) {
+          deferred.push(task);
+          continue;
+        }
+
+        if (!allDepsScheduled) {
+          conflicts.push(task.title);
+          conflictDetails.push(this.buildDependencyConflict(task, unresolvedDependencies));
+          continue;
+        }
+
+        const depEndTimes = task.dependencies
+          .map((dependency) => dependency.id)
+          .map((id) => scheduledEndByTaskId.get(id))
+          .filter((d): d is Date => d !== undefined);
+        const taskFrom = depEndTimes.length > 0
+          ? new Date(Math.max(...depEndTimes.map((d) => d.getTime()), from.getTime()))
+          : from;
+
+        const placement = this.findPlacement(task, availabilityWindows, taskPlacements, taskFrom, to, strategy, breakDurationMin);
+
+        if (!placement) {
+          conflicts.push(task.title);
+          conflictDetails.push(this.explainPlacementConflict(task, availabilityWindows, taskPlacements, taskFrom, to, strategy, breakDurationMin));
+          continue;
+        }
+
+        scheduledEndByTaskId.set(task.id, placement.end);
+        scheduledEntries.push({
+          id: randomUUID(),
+          userId,
+          taskId: task.id,
+          entryType: EntryType.task,
+          startTime: placement.start,
+          endTime: placement.end,
+          status: 'planned',
+          source: EntrySource.system,
+          isLocked: false,
+        });
+
+        taskPlacements.push(placement);
       }
 
-      scheduledEntries.push({
-        id: randomUUID(),
-        userId,
-        taskId: task.id,
-        entryType: EntryType.task,
-        startTime: placement.start,
-        endTime: placement.end,
-        status: 'planned',
-        source: EntrySource.system,
-        isLocked: false,
-      });
-
-      taskPlacements.push(placement);
+      remaining.splice(0, remaining.length, ...deferred);
     }
 
     const timeBlockEntries: Prisma.ScheduleEntryCreateManyInput[] = expandedBlocks.map((block) => ({
@@ -206,6 +374,13 @@ export class ScheduleService {
       isLocked: true,
     }));
 
+    const seenTaskIds = new Set<string>();
+    const uniqueTaskEntries = scheduledEntries.filter((entry) => {
+      if (!entry.taskId || seenTaskIds.has(entry.taskId)) return false;
+      seenTaskIds.add(entry.taskId);
+      return true;
+    });
+
     await this.prisma.$transaction([
       this.prisma.scheduleEntry.deleteMany({
         where: {
@@ -215,7 +390,7 @@ export class ScheduleService {
       }),
       ...(timeBlockEntries.length > 0 ? [this.prisma.scheduleEntry.createMany({ data: timeBlockEntries })] : []),
       ...(scheduledEntries.length > 0 ? [this.prisma.scheduleEntry.createMany({ data: scheduledEntries })] : []),
-      ...scheduledEntries.map((entry) =>
+      ...uniqueTaskEntries.map((entry) =>
         this.prisma.task.update({
           where: { id: entry.taskId! },
           data: {
@@ -228,7 +403,19 @@ export class ScheduleService {
       ),
     ]);
 
-    return {
+    const afterSummary = this.summarizeSchedule([...timeBlockEntries, ...scheduledEntries], expandedBlocks, from, to);
+    const conflictsBefore = this.countUnscheduledTasks(taskCandidates, existingScheduleEntries);
+    const planningImpact: PlanningImpact = {
+      weekLoadBefore: beforeSummary.loadIndex,
+      weekLoadAfter: afterSummary.loadIndex,
+      conflictsBefore,
+      conflictsAfter: conflicts.length,
+      freeMinutesBefore: beforeSummary.freeMinutes,
+      freeMinutesAfter: afterSummary.freeMinutes,
+      movedTasks: this.countMovedTasks(existingScheduleEntries, scheduledEntries),
+    };
+
+    const result = {
       rebuildId: randomUUID(),
       updatedEntries: scheduledEntries.length + timeBlockEntries.length,
       skippedTasks: conflicts.length,
@@ -237,7 +424,25 @@ export class ScheduleService {
       strategy,
       slotMinutes: SLOT_MINUTES,
       conflicts,
+      conflictDetails,
+      planningImpact,
     };
+
+    this.prisma.user.findUnique({ where: { id: userId }, select: { email: true, name: true, notificationsEnabled: true } })
+      .then((user) => {
+        if (user?.notificationsEnabled) {
+          this.eventEmitter.emit('schedule.rebuilt', {
+            userId,
+            email: user.email,
+            name: user.name,
+            scheduledTasks: scheduledEntries.length,
+            conflicts: conflicts.length,
+          });
+        }
+      })
+      .catch(() => {});
+
+    return result;
   }
 
   async saveSnapshot(userId: string, createdByAction = 'manual_snapshot') {
@@ -379,13 +584,79 @@ export class ScheduleService {
     };
   }
 
-  private buildAvailabilityWindows(blocks: ExpandedBlock[], from: Date, to: Date) {
+  private summarizeSchedule(
+    entries: Array<{ entryType: EntryType; startTime: Date | string; endTime: Date | string }>,
+    expandedBlocks: ExpandedBlock[],
+    from: Date,
+    to: Date,
+  ) {
+    const occupiedTypes = new Set<TimeBlockType>([TimeBlockType.work, TimeBlockType.study, TimeBlockType.meeting, TimeBlockType.sport, TimeBlockType.other]);
+    const totalMinutes = Math.max(0, Math.round((to.getTime() - from.getTime()) / 60000));
+    const sleepMinutes = this.sumIntervals(this.normalizeIntervals(
+      expandedBlocks
+        .filter((block) => block.type === TimeBlockType.sleep)
+        .map((block) => this.clipToRange(block.start, block.end, from, to))
+        .filter((interval): interval is Interval => !!interval),
+    ));
+    const occupiedMinutes = this.sumIntervals(this.normalizeIntervals(
+      expandedBlocks
+        .filter((block) => occupiedTypes.has(block.type))
+        .map((block) => this.clipToRange(block.start, block.end, from, to))
+        .filter((interval): interval is Interval => !!interval),
+    ));
+    const taskMinutes = this.sumIntervals(this.normalizeIntervals(
+      entries
+        .filter((entry) => entry.entryType === EntryType.task)
+        .map((entry) => this.clipToRange(new Date(entry.startTime), new Date(entry.endTime), from, to))
+        .filter((interval): interval is Interval => !!interval),
+    ));
+    const awakeMinutes = Math.max(1, totalMinutes - sleepMinutes);
+    const freeMinutes = Math.max(0, awakeMinutes - occupiedMinutes - taskMinutes);
+    const loadIndex = Math.min(100, Number((((occupiedMinutes + taskMinutes) / awakeMinutes) * 100).toFixed(2)));
+    return { loadIndex, freeMinutes, taskMinutes, occupiedMinutes };
+  }
+
+  private countUnscheduledTasks(tasks: TaskCandidate[], entries: Array<{ entryType: EntryType; taskId: string | null }>) {
+    const scheduledTaskIds = new Set(entries.filter((entry) => entry.entryType === EntryType.task && entry.taskId).map((entry) => entry.taskId!));
+    return tasks.filter((task) => !scheduledTaskIds.has(task.id)).length;
+  }
+
+  private countMovedTasks(
+    beforeEntries: Array<{ entryType: EntryType; taskId: string | null; startTime: Date; endTime: Date }>,
+    afterEntries: Prisma.ScheduleEntryCreateManyInput[],
+  ) {
+    const beforeByTaskId = new Map(
+      beforeEntries
+        .filter((entry) => entry.entryType === EntryType.task && entry.taskId)
+        .map((entry) => [entry.taskId!, entry.startTime.toISOString() + '|' + entry.endTime.toISOString()]),
+    );
+    return afterEntries.filter((entry) => {
+      if (!entry.taskId) return false;
+      const previous = beforeByTaskId.get(entry.taskId);
+      const next = new Date(entry.startTime).toISOString() + '|' + new Date(entry.endTime).toISOString();
+      return previous !== next;
+    }).length;
+  }
+
+  private clipToRange(start: Date, end: Date, rangeStart: Date, rangeEnd: Date) {
+    if (end <= rangeStart || start >= rangeEnd) return null;
+    return {
+      start: start < rangeStart ? rangeStart : start,
+      end: end > rangeEnd ? rangeEnd : end,
+    };
+  }
+
+  private buildAvailabilityWindows(blocks: ExpandedBlock[], from: Date, to: Date, workHours: WorkHours | null = null) {
+    const baseWindows = workHours
+      ? this.buildWorkHourWindows(from, to, workHours)
+      : [{ start: from, end: to }];
+
     const personalBlocks = blocks
       .filter((block) => block.type === TimeBlockType.personal)
       .map((block) => ({ start: block.start, end: block.end }));
 
     if (personalBlocks.length > 0) {
-      return this.normalizeIntervals(personalBlocks);
+      return this.intersectIntervals(this.normalizeIntervals(baseWindows), this.normalizeIntervals(personalBlocks));
     }
 
     const busyBlocks = this.normalizeIntervals(
@@ -394,7 +665,107 @@ export class ScheduleService {
         .map((block) => ({ start: block.start, end: block.end })),
     );
 
-    return this.subtractIntervals([{ start: from, end: to }], busyBlocks);
+    return this.subtractIntervals(this.normalizeIntervals(baseWindows), busyBlocks);
+  }
+
+  private resolveWorkHours(user: { timezone: string | null; preferredDayStart: Date | null; preferredDayEnd: Date | null } | null): WorkHours | null {
+    if (!user?.preferredDayStart || !user.preferredDayEnd) return null;
+
+    const startHour = user.preferredDayStart.getUTCHours();
+    const startMinute = user.preferredDayStart.getUTCMinutes();
+    const endHour = user.preferredDayEnd.getUTCHours();
+    const endMinute = user.preferredDayEnd.getUTCMinutes();
+    const startTotal = startHour * 60 + startMinute;
+    const endTotal = endHour * 60 + endMinute;
+
+    if (endTotal <= startTotal) return null;
+
+    return {
+      startHour,
+      startMinute,
+      endHour,
+      endMinute,
+      timezone: user.timezone || 'UTC',
+    };
+  }
+
+  private buildWorkHourWindows(from: Date, to: Date, workHours: WorkHours): Interval[] {
+    const windows: Interval[] = [];
+    let cursor = this.getZonedDateParts(from, workHours.timezone);
+    const endKey = this.zonedDateKey(this.getZonedDateParts(to, workHours.timezone));
+
+    while (this.zonedDateKey(cursor) <= endKey) {
+      const start = this.zonedTimeToUtc(cursor.year, cursor.month, cursor.day, workHours.startHour, workHours.startMinute, workHours.timezone);
+      const end = this.zonedTimeToUtc(cursor.year, cursor.month, cursor.day, workHours.endHour, workHours.endMinute, workHours.timezone);
+      const clipped = this.clipToRange(start, end, from, to);
+      if (clipped) windows.push(clipped);
+      cursor = this.addUtcCalendarDay(cursor);
+    }
+
+    return this.normalizeIntervals(windows);
+  }
+
+  private getZonedDateParts(date: Date, timeZone: string) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    return {
+      year: Number(parts.find((part) => part.type === 'year')?.value),
+      month: Number(parts.find((part) => part.type === 'month')?.value),
+      day: Number(parts.find((part) => part.type === 'day')?.value),
+    };
+  }
+
+  private getZonedDateTimeParts(date: Date, timeZone: string) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+
+    return {
+      year: Number(parts.find((part) => part.type === 'year')?.value),
+      month: Number(parts.find((part) => part.type === 'month')?.value),
+      day: Number(parts.find((part) => part.type === 'day')?.value),
+      hour: Number(parts.find((part) => part.type === 'hour')?.value),
+      minute: Number(parts.find((part) => part.type === 'minute')?.value),
+      second: Number(parts.find((part) => part.type === 'second')?.value),
+    };
+  }
+
+  private zonedTimeToUtc(year: number, month: number, day: number, hour: number, minute: number, timeZone: string) {
+    const desiredUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+    let guess = new Date(desiredUtc);
+
+    for (let i = 0; i < 2; i++) {
+      const actual = this.getZonedDateTimeParts(guess, timeZone);
+      const actualUtc = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second, 0);
+      guess = new Date(guess.getTime() + (desiredUtc - actualUtc));
+    }
+
+    return guess;
+  }
+
+  private zonedDateKey(parts: { year: number; month: number; day: number }) {
+    return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+  }
+
+  private addUtcCalendarDay(parts: { year: number; month: number; day: number }) {
+    const next = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1, 12, 0, 0, 0));
+    return {
+      year: next.getUTCFullYear(),
+      month: next.getUTCMonth() + 1,
+      day: next.getUTCDate(),
+    };
   }
 
   private findPlacement(
@@ -442,6 +813,146 @@ export class ScheduleService {
     return null;
   }
 
+  private buildDependencyConflict(
+    task: TaskCandidate,
+    unresolvedDependencies: Array<{ id: string; title: string; status: TaskStatus }>,
+  ): ScheduleConflictDetail {
+    const dependencyNames = unresolvedDependencies.map((dependency) => dependency.title).join(', ');
+    return {
+      taskId: task.id,
+      taskTitle: task.title,
+      durationMin: task.durationMin,
+      deadline: task.deadline?.toISOString() ?? null,
+      reasonCode: 'DEPENDENCY_NOT_DONE',
+      humanReason: `Задачу нельзя разместить, пока не выполнены или не запланированы зависимости: ${dependencyNames}.`,
+      possibleActions: [
+        'Выполнить зависимые задачи',
+        'Перенести зависимые задачи раньше',
+        'Убрать зависимость, если она больше не актуальна',
+      ],
+    };
+  }
+
+  private explainPlacementConflict(
+    task: TaskCandidate,
+    availabilityWindows: Interval[],
+    scheduledTasks: Interval[],
+    from: Date,
+    to: Date,
+    strategy: RebuildStrategy,
+    breakDurationMin: number,
+  ): ScheduleConflictDetail {
+    const durationMin = this.ceilToSlot(task.durationMin);
+    const earliestStart = this.roundUpToSlot(task.preferredStart && task.preferredStart > from ? task.preferredStart : from);
+    const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
+    const clippedWindows = availabilityWindows
+      .map((window) => ({
+        start: earliestStart > window.start ? earliestStart : window.start,
+        end: latestFinish < window.end ? latestFinish : window.end,
+      }))
+      .filter((window) => window.start < window.end);
+
+    if (task.deadline && task.deadline <= earliestStart) {
+      return this.conflictDetail(
+        task,
+        'DEADLINE_TOO_EARLY',
+        `Дедлайн наступает раньше доступного времени начала. Задачу нужно завершить до ${this.formatRuDateTime(task.deadline)}, но начать можно не раньше ${this.formatRuDateTime(earliestStart)}.`,
+        ['Перенести дедлайн', 'Сдвинуть желаемое начало раньше', 'Уменьшить длительность задачи'],
+      );
+    }
+
+    if (clippedWindows.length === 0) {
+      const reasonCode: ConflictReasonCode = availabilityWindows.length === 0 ? 'BLOCKED_BY_FIXED_TIME' : 'OUTSIDE_WORK_HOURS';
+      return this.conflictDetail(
+        task,
+        reasonCode,
+        reasonCode === 'BLOCKED_BY_FIXED_TIME'
+          ? 'В выбранном периоде всё доступное время перекрыто фиксированными блоками.'
+          : 'Желаемое время или дедлайн задачи выходят за доступные окна планирования.',
+        reasonCode === 'BLOCKED_BY_FIXED_TIME'
+          ? ['Освободить фиксированный блок времени', 'Перенести задачу на другой день', 'Разрешить личное окно для планирования']
+          : ['Изменить желаемое начало', 'Расширить период планирования', 'Перенести дедлайн'],
+      );
+    }
+
+    const longestWindowMin = this.longestIntervalMinutes(clippedWindows);
+    if (longestWindowMin < durationMin) {
+      return this.conflictDetail(
+        task,
+        'DURATION_TOO_LONG',
+        `Задаче нужно ${this.formatDuration(durationMin)}, но самое длинное доступное окно до дедлайна — ${this.formatDuration(longestWindowMin)}.`,
+        ['Разрешить разделение задачи', 'Уменьшить длительность', 'Перенести дедлайн'],
+      );
+    }
+
+    const breakDuration = strategy === 'break_optimized' ? this.ceilToSlot(breakDurationMin) : 0;
+    const busyIntervals = this.normalizeIntervals(
+      scheduledTasks.map((interval) => ({
+        start: interval.start,
+        end: new Date(interval.end.getTime() + breakDuration * 60000),
+      })),
+    );
+    const freeAfterScheduled = this.subtractIntervals(clippedWindows, busyIntervals);
+    const longestFreeMin = this.longestIntervalMinutes(freeAfterScheduled);
+
+    if (longestFreeMin < durationMin) {
+      return this.conflictDetail(
+        task,
+        'NO_FREE_SLOT',
+        `Свободное время есть, но после уже размещённых задач самое длинное окно — ${this.formatDuration(longestFreeMin)}, а задаче нужно ${this.formatDuration(durationMin)}.`,
+        ['Сжать расписание повторно', 'Повысить приоритет задачи', 'Перенести менее важные задачи'],
+      );
+    }
+
+    return this.conflictDetail(
+      task,
+      'NO_FREE_SLOT',
+      'Не удалось найти подходящее свободное окно с учётом дедлайна, приоритета и уже размещённых задач.',
+      ['Изменить параметры задачи', 'Расширить период планирования', 'Сформировать рекомендацию'],
+    );
+  }
+
+  private conflictDetail(
+    task: TaskCandidate,
+    reasonCode: ConflictReasonCode,
+    humanReason: string,
+    possibleActions: string[],
+  ): ScheduleConflictDetail {
+    return {
+      taskId: task.id,
+      taskTitle: task.title,
+      durationMin: task.durationMin,
+      deadline: task.deadline?.toISOString() ?? null,
+      reasonCode,
+      humanReason,
+      possibleActions,
+    };
+  }
+
+  private longestIntervalMinutes(intervals: Interval[]) {
+    return intervals.reduce((max, interval) => {
+      const minutes = Math.max(0, Math.floor((interval.end.getTime() - interval.start.getTime()) / 60000));
+      return Math.max(max, minutes);
+    }, 0);
+  }
+
+  private formatDuration(minutes: number) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    if (hours === 0) return `${rest} мин`;
+    if (rest === 0) return `${hours} ч`;
+    return `${hours} ч ${rest} мин`;
+  }
+
+  private formatRuDateTime(date: Date) {
+    return date.toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
   private expandBlocks(timeBlocks: Array<{ id: string; title: string; type: TimeBlockType; color: string | null; startTime: Date; endTime: Date; repeatRule: string | null }>, from: Date, to: Date) {
     const result: ExpandedBlock[] = [];
 
@@ -486,7 +997,9 @@ export class ScheduleService {
     }
 
     if (freq === 'WEEKLY') {
-      const allowedDays = new Set((byDay ?? '').split(',').filter(Boolean));
+      const allowedDays = byDay
+        ? new Set(byDay.split(',').filter(Boolean))
+        : new Set([this.toByDay(startTime)]);
       const cursor = new Date(from);
       cursor.setHours(startTime.getHours(), startTime.getMinutes(), startTime.getSeconds(), startTime.getMilliseconds());
 
@@ -537,6 +1050,10 @@ export class ScheduleService {
     return merged;
   }
 
+  private sumIntervals(intervals: Interval[]) {
+    return intervals.reduce((sum, interval) => sum + Math.round((interval.end.getTime() - interval.start.getTime()) / 60000), 0);
+  }
+
   private subtractIntervals(base: Interval[], occupied: Interval[]) {
     let result = [...base];
 
@@ -558,6 +1075,22 @@ export class ScheduleService {
     }
 
     return result.filter((interval) => interval.start < interval.end);
+  }
+
+  private intersectIntervals(left: Interval[], right: Interval[]) {
+    const result: Interval[] = [];
+
+    for (const a of left) {
+      for (const b of right) {
+        const start = a.start > b.start ? a.start : b.start;
+        const end = a.end < b.end ? a.end : b.end;
+        if (start < end) {
+          result.push({ start, end });
+        }
+      }
+    }
+
+    return this.normalizeIntervals(result);
   }
 
   private ceilToSlot(minutes: number) {

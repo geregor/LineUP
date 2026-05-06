@@ -18,4 +18,8 @@ export class GoogleCalendarUseCase {
   syncCalendar() {
     return this.googleCalendarApi.syncCalendar();
   }
+
+  clearCalendar() {
+    return this.googleCalendarApi.clearCalendar();
+  }
 }

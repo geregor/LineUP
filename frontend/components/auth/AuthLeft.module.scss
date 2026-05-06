@@ -124,3 +124,9 @@
   font-weight: 500;
   backdrop-filter: blur(8px);
 }
+
+@media (max-width: 768px) {
+  .panel {
+    display: none;
+  }
+}

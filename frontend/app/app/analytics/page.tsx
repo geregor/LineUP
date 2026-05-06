@@ -5,6 +5,7 @@ import {
   BarElement,
   CategoryScale,
   Chart as ChartJS,
+  Filler,
   Legend,
   LineElement,
   LinearScale,
@@ -17,12 +18,39 @@ import { Sk } from '@/components/ui/Skeleton';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useApiFactory } from '@/hooks/use-api-factory';
 import { AnalyticsUseCase } from '@/use-cases/analytics-use-case';
-import { WeeklyAnalytics } from '@/types/api';
+import { PlanningImpact, WeeklyAnalytics } from '@/types/api';
+import { HeatmapCell, DistributionItem } from '@/lib/api/analytics-api';
+import { HeatmapGrid } from '@/components/analytics/HeatmapGrid';
+import { DistributionChart } from '@/components/analytics/DistributionChart';
+import { useTheme } from '@/contexts/theme-context';
 import styles from './page.module.scss';
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, ArcElement, BarElement);
+const PIE_COLORS: Record<string, { light: string; dark: string }> = {
+  free:     { light: '#D1D5DB', dark: '#374151' },
+  sleep:    { light: '#5BA8F0', dark: '#5BA8F0' },
+  tasks:    { light: '#3B3F5C', dark: '#818CF8' },
+  occupied: { light: '#9CA3AF', dark: '#6B7280' },
+};
+
+function getPieColor(key: string, isDark: boolean, fallback: string) {
+  const entry = PIE_COLORS[key];
+  if (!entry) return fallback;
+  return isDark ? entry.dark : entry.light;
+}
+
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, ArcElement, BarElement, Filler);
 
 type WeekPreset = 'this' | 'last' | '4weeks';
+
+type StoredPlanningImpact = PlanningImpact & { source: string; createdAt: string };
+
+const LAST_PLANNING_IMPACT_KEY = 'lineup:last-planning-impact';
+
+const PERIODS = [
+  { label: '7 дней', days: 7 },
+  { label: '30 дней', days: 30 },
+  { label: '90 дней', days: 90 },
+];
 
 /* ─── Helpers ─────────────────────────────────────────── */
 
@@ -71,17 +99,170 @@ function loadColor(n: number) {
   return n < 60 ? 'var(--success)' : n <= 80 ? 'var(--warning)' : 'var(--error)';
 }
 function loadBg(n: number) {
-  return n < 60 ? '#ECFDF5' : n <= 80 ? '#FFFBEB' : '#FFF5F5';
+  return n < 60 ? 'rgba(56,161,105,0.15)' : n <= 80 ? 'rgba(217,119,6,0.15)' : 'rgba(229,62,62,0.15)';
 }
 
 function deltaSign(n: number) {
   return n > 0 ? '+' : '';
 }
 
+function formatDeltaMinutes(value: number) {
+  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
+  return `${sign}${formatMinutes(Math.abs(value))}`;
+}
+
+function formatPlanningDate(value: string) {
+  return new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
 /* ─── Page ────────────────────────────────────────────── */
+
+/* ─── Mobile analytics view ───────────────────────────── */
+
+const MOBILE_PERIODS = [
+  { label: 'Неделя', days: 7 },
+  { label: 'Месяц',  days: 30 },
+  { label: 'Квартал', days: 90 },
+];
+
+function MobileAnalyticsSkeleton() {
+  return (
+    <div className={styles.mobileAnalyticsBody}>
+      <div className={styles.mobileHeroCard}>
+        <Sk w="50%" h={11} />
+        <div style={{ height: 8 }} />
+        <Sk w={80} h={36} />
+        <div style={{ height: 4 }} />
+        <Sk w="60%" h={12} />
+      </div>
+      <div className={styles.mobileMetricGrid}>
+        {[0, 1, 2].map((i) => (
+          <div key={i} className={styles.mobileMetricCard}>
+            <Sk w="70%" h={10} />
+            <div style={{ height: 6 }} />
+            <Sk w={60} h={24} />
+            <div style={{ height: 4 }} />
+            <Sk w="50%" h={10} />
+          </div>
+        ))}
+      </div>
+      <div className={styles.mobileChartCard}>
+        <div className={styles.mobileChartHeader}>
+          <Sk w={100} h={14} />
+        </div>
+        <div className={styles.mobileBarChart}>
+          {[45, 70, 55, 80, 60, 40, 65].map((h, i) => (
+            <div key={i} className={styles.mobileBarCol}>
+              <div className={styles.mobileBarTrack}>
+                <Sk w="100%" h={`${h}%`} />
+              </div>
+              <Sk w={20} h={10} />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MobileAnalyticsView({
+  analytics, activePeriod, setActivePeriod, loading,
+}: {
+  analytics: WeeklyAnalytics | null;
+  activePeriod: number;
+  setActivePeriod: (n: number) => void;
+  loading: boolean;
+}) {
+  const avgPerDay = analytics && analytics.days.length > 0
+    ? Math.round(analytics.taskMinutes / analytics.days.length)
+    : 0;
+  const maxLoad = analytics ? Math.max(...analytics.days.map((d) => d.loadIndex), 1) : 1;
+
+  return (
+    <div className={styles.mobileAnalyticsPage}>
+      <div className={styles.mobileAnalyticsHeader}>
+        <div style={{ width: 36 }} />
+        <span className={styles.mobileAnalyticsTitle}>Аналитика</span>
+        <div style={{ width: 36 }} />
+      </div>
+
+      <div className={styles.mobilePeriodTabs}>
+        {MOBILE_PERIODS.map((p) => (
+          <button key={p.days} type="button"
+            className={`${styles.mobilePeriodTab}${activePeriod === p.days ? ' ' + styles.mobilePeriodTabActive : ''}`}
+            onClick={() => setActivePeriod(p.days)}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      <div className={styles.mobileAnalyticsBody}>
+        {loading && !analytics ? (
+          <MobileAnalyticsSkeleton />
+        ) : analytics ? (
+          <>
+            {/* Hero card */}
+            <div className={styles.mobileHeroCard}>
+              <div className={styles.mobileHeroLabel}>ЗАГРУЗКА НЕДЕЛИ</div>
+              <div className={styles.mobileHeroValue}>{analytics.loadIndex}%</div>
+              <div className={styles.mobileHeroSub}>
+                {analytics.loadIndex < 60 ? '↓ Низкая нагрузка' : analytics.loadIndex <= 80 ? '→ Нормальная нагрузка' : '↑ Высокая нагрузка'}
+              </div>
+            </div>
+
+            {/* Metric grid */}
+            <div className={styles.mobileMetricGrid}>
+              <div className={styles.mobileMetricCard}>
+                <div className={styles.mobileMetricLabel}>ВРЕМЯ НА ЗАДАЧИ</div>
+                <div className={styles.mobileMetricValue}>{formatMinutes(analytics.taskMinutes)}</div>
+                <div className={styles.mobileMetricSub}>за период</div>
+              </div>
+              <div className={styles.mobileMetricCard}>
+                <div className={styles.mobileMetricLabel}>СРЕДНЕЕ В ДЕНЬ</div>
+                <div className={styles.mobileMetricValue}>{formatMinutes(avgPerDay)}</div>
+                <div className={styles.mobileMetricSub}>продуктивно</div>
+              </div>
+              <div className={styles.mobileMetricCard}>
+                <div className={styles.mobileMetricLabel}>СВОБОДНОЕ ВРЕМЯ</div>
+                <div className={styles.mobileMetricValue}>{formatMinutes(analytics.freeMinutes)}</div>
+                <div className={styles.mobileMetricSub}>без задач и блоков</div>
+              </div>
+            </div>
+
+            {/* Bar chart */}
+            <div className={styles.mobileChartCard}>
+              <div className={styles.mobileChartHeader}>
+                <span className={styles.mobileChartTitle}>Загрузка по дням</span>
+                <span className={styles.mobileChartPeriod}>{analytics.days.length} дн.</span>
+              </div>
+              <div className={styles.mobileBarChart}>
+                {analytics.days.map((day) => {
+                  const pct = Math.round((day.loadIndex / maxLoad) * 100);
+                  const isHighest = day.date === analytics.busiestDay;
+                  return (
+                    <div key={day.date} className={styles.mobileBarCol}>
+                      {isHighest && <span className={styles.mobileBarPeak}>{day.loadIndex}%</span>}
+                      <div className={styles.mobileBarTrack}>
+                        <div className={`${styles.mobileBar}${isHighest ? ' ' + styles.mobileBarHighest : ''}`}
+                          style={{ height: `${Math.max(4, pct)}%` }} />
+                      </div>
+                      <span className={styles.mobileBarLabel}>{day.date.slice(8)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export default function AnalyticsPage() {
   const authorized = useAuthGuard();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const { analyticsApi } = useApiFactory();
   const useCase = useMemo(() => new AnalyticsUseCase(analyticsApi), [analyticsApi]);
 
@@ -98,6 +279,17 @@ export default function AnalyticsPage() {
   const [trendLoading, setTrendLoading] = useState(false);
 
   const [structureChartMode, setStructureChartMode] = useState<'doughnut' | 'linear'>('doughnut');
+  const [doughnutHovered, setDoughnutHovered] = useState<{ label: string; minutes: number } | null>(null);
+  const [lastPlanningImpact, setLastPlanningImpact] = useState<StoredPlanningImpact | null>(null);
+
+  // Enhanced analytics
+  const [activePeriod, setActivePeriod] = useState(30);
+const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
+  const [distData, setDistData] = useState<DistributionItem[] | null>(null);
+  const [enhancedLoading, setEnhancedLoading] = useState(false);
+
+  const [tagStats, setTagStats] = useState<import('@/types/api').TagStat[] | null>(null);
+  const [tagStatsLoading, setTagStatsLoading] = useState(false);
 
   function applyPreset(p: WeekPreset) {
     setPreset(p);
@@ -106,6 +298,17 @@ export default function AnalyticsPage() {
     setFromDate(toDateInputValue(from));
     setToDate(toDateInputValue(to));
   }
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const raw = window.localStorage.getItem(LAST_PLANNING_IMPACT_KEY);
+    if (!raw) return;
+    try {
+      setLastPlanningImpact(JSON.parse(raw) as StoredPlanningImpact);
+    } catch {
+      setLastPlanningImpact(null);
+    }
+  }, []);
 
   // Load single-week analytics
   useEffect(() => {
@@ -136,15 +339,45 @@ export default function AnalyticsPage() {
       .finally(() => setTrendLoading(false));
   }, [authorized, preset, useCase]);
 
+  // Load tag stats
+  useEffect(() => {
+    if (!authorized) return;
+    setTagStatsLoading(true);
+    analyticsApi.getTagStats()
+      .then(setTagStats)
+      .catch(() => {})
+      .finally(() => setTagStatsLoading(false));
+  }, [authorized, analyticsApi]);
+
+  // Load enhanced analytics (heatmap, distribution)
+  useEffect(() => {
+    if (!authorized) return;
+    setEnhancedLoading(true);
+    const to = new Date();
+    const from = new Date(Date.now() - activePeriod * 86_400_000);
+    const fromIso = from.toISOString();
+    const toIso = to.toISOString();
+    void Promise.all([
+      analyticsApi.getHeatmap(fromIso, toIso),
+      analyticsApi.getDistribution(fromIso, toIso),
+    ])
+      .then(([heatmap, dist]) => {
+        setHeatmapData(heatmap);
+        setDistData(dist);
+      })
+      .catch(() => {})
+      .finally(() => setEnhancedLoading(false));
+  }, [authorized, activePeriod, analyticsApi]);
+
   /* ─── Chart data ─────────────────────────────────────── */
 
   const doughnutData = useMemo(() => {
     if (!analytics) return null;
     return {
       labels: analytics.pie.map((s) => s.label),
-      datasets: [{ data: analytics.pie.map((s) => s.minutes), backgroundColor: analytics.pie.map((s) => s.color), borderWidth: 0 }],
+      datasets: [{ data: analytics.pie.map((s) => s.minutes), backgroundColor: analytics.pie.map((s) => getPieColor(s.key, isDark, s.color)), borderWidth: 0 }],
     };
-  }, [analytics]);
+  }, [analytics, isDark]);
 
   const structureBarData = useMemo(() => {
     if (!analytics) return null;
@@ -153,14 +386,14 @@ export default function AnalyticsPage() {
       datasets: analytics.pie.map((s) => ({
         label: s.label,
         data: [s.minutes],
-        backgroundColor: s.color,
+        backgroundColor: getPieColor(s.key, isDark, s.color),
         borderWidth: 0,
         borderRadius: 10,
         barThickness: 22,
         maxBarThickness: 22,
       })),
     };
-  }, [analytics]);
+  }, [analytics, isDark]);
 
   const lineData = useMemo(() => {
     if (!analytics) return null;
@@ -169,8 +402,18 @@ export default function AnalyticsPage() {
       datasets: [{
         label: 'Индекс загрузки',
         data: analytics.days.map((d) => d.loadIndex),
-        borderColor: '#111111',
-        backgroundColor: '#111111',
+        borderColor: '#5B6CF9',
+        borderWidth: 2.5,
+        backgroundColor: (context: import('chart.js').ScriptableContext<'line'>) => {
+          const chart = context.chart;
+          const { ctx, chartArea } = chart;
+          if (!chartArea) return 'rgba(91,108,249,0.15)';
+          const gradient = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+          gradient.addColorStop(0, 'rgba(91,108,249,0.30)');
+          gradient.addColorStop(1, 'rgba(91,108,249,0)');
+          return gradient;
+        },
+        fill: true,
         tension: 0.35,
         pointRadius: 3,
         pointHoverRadius: 7,
@@ -207,8 +450,13 @@ export default function AnalyticsPage() {
     responsive: true,
     maintainAspectRatio: false,
     cutout: '62%',
-    plugins: { legend: { display: false } },
-  }), []);
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+    onHover: (_: unknown, elements: { index: number }[]) => {
+      if (!analytics || elements.length === 0) { setDoughnutHovered(null); return; }
+      const seg = analytics.pie[elements[0].index];
+      setDoughnutHovered(seg ? { label: seg.label, minutes: seg.minutes } : null);
+    },
+  }), [analytics]);
 
   const structureBarOptions = useMemo(() => ({
     responsive: true,
@@ -232,7 +480,7 @@ export default function AnalyticsPage() {
     maintainAspectRatio: false,
     plugins: { legend: { display: false } },
     scales: {
-      y: { min: 0, max: 100, ticks: { callback: (v: string | number) => `${v}%` }, grid: { color: '#F3F4F6' } },
+      y: { min: 0, max: 100, ticks: { callback: (v: string | number) => `${v}%` }, grid: { color: 'rgba(128,128,128,0.15)' } },
       x: { grid: { display: false } },
     },
   }), []);
@@ -252,6 +500,13 @@ export default function AnalyticsPage() {
   /* ─── Render ─────────────────────────────────────────── */
 
   return (
+    <>
+    <MobileAnalyticsView
+      analytics={analytics}
+      activePeriod={activePeriod}
+      setActivePeriod={setActivePeriod}
+      loading={loading}
+    />
     <div className={styles.page}>
       {/* ── Sticky top bar ── */}
       <div className={styles.topBar}>
@@ -340,6 +595,47 @@ export default function AnalyticsPage() {
 
         {!loading && analytics && (
           <>
+
+            {lastPlanningImpact && (
+              <div className={styles.lastPlanningCard}>
+                <div className={styles.lastPlanningHeader}>
+                  <div>
+                    <div className={styles.cardTitle}>Изменения после последнего планирования</div>
+                    <div className={styles.cardSub}>{lastPlanningImpact.source} · {formatPlanningDate(lastPlanningImpact.createdAt)}</div>
+                  </div>
+                  <div className={styles.lastPlanningBadge}>Измеримый эффект</div>
+                </div>
+                <div className={styles.lastPlanningGrid}>
+                  <div className={styles.lastPlanningMetric}>
+                    <span>Задач перемещено</span>
+                    <strong>{lastPlanningImpact.movedTasks}</strong>
+                    <small>после действия</small>
+                  </div>
+                  <div className={styles.lastPlanningMetric}>
+                    <span>Конфликты</span>
+                    <strong>{lastPlanningImpact.conflictsBefore} → {lastPlanningImpact.conflictsAfter}</strong>
+                    <small className={lastPlanningImpact.conflictsAfter < lastPlanningImpact.conflictsBefore ? styles.goodDelta : styles.neutralDelta}>
+                      устранено {Math.max(0, lastPlanningImpact.conflictsBefore - lastPlanningImpact.conflictsAfter)}
+                    </small>
+                  </div>
+                  <div className={styles.lastPlanningMetric}>
+                    <span>Индекс нагрузки</span>
+                    <strong>{lastPlanningImpact.weekLoadBefore}% → {lastPlanningImpact.weekLoadAfter}%</strong>
+                    <small className={lastPlanningImpact.weekLoadAfter <= lastPlanningImpact.weekLoadBefore ? styles.goodDelta : styles.warnDelta}>
+                      {deltaSign(Number((lastPlanningImpact.weekLoadAfter - lastPlanningImpact.weekLoadBefore).toFixed(2)))}{Number((lastPlanningImpact.weekLoadAfter - lastPlanningImpact.weekLoadBefore).toFixed(2))} п.п.
+                    </small>
+                  </div>
+                  <div className={styles.lastPlanningMetric}>
+                    <span>Свободное время</span>
+                    <strong>{formatMinutes(lastPlanningImpact.freeMinutesBefore)} → {formatMinutes(lastPlanningImpact.freeMinutesAfter)}</strong>
+                    <small className={lastPlanningImpact.freeMinutesAfter >= lastPlanningImpact.freeMinutesBefore ? styles.goodDelta : styles.warnDelta}>
+                      {formatDeltaMinutes(lastPlanningImpact.freeMinutesAfter - lastPlanningImpact.freeMinutesBefore)}
+                    </small>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* ── Metric cards ── */}
             <div className={styles.metrics}>
               <div className={styles.metricCard}>
@@ -354,7 +650,7 @@ export default function AnalyticsPage() {
                 <div className={styles.metricExtra}>Сон, задачи и обязательная занятость</div>
               </div>
               <div className={styles.metricCard}>
-                <div className={styles.metricIcon} style={{ background: '#FFF5F5' }}>
+                <div className={styles.metricIcon} style={{ background: 'rgba(229,62,62,0.15)' }}>
                   <IconAlertTriangle color="var(--error)" size={22} />
                 </div>
                 <div className={styles.metricLabel}>Самый загруженный день</div>
@@ -362,7 +658,7 @@ export default function AnalyticsPage() {
                 <div className={styles.metricExtra}>Максимальный индекс загрузки</div>
               </div>
               <div className={styles.metricCard}>
-                <div className={styles.metricIcon} style={{ background: '#ECFDF5' }}>
+                <div className={styles.metricIcon} style={{ background: 'rgba(56,161,105,0.15)' }}>
                   <IconClock color="var(--success)" size={22} />
                 </div>
                 <div className={styles.metricLabel}>Свободное время</div>
@@ -370,7 +666,7 @@ export default function AnalyticsPage() {
                 <div className={styles.metricExtra}>Доступные интервалы без задач и блоков</div>
               </div>
               <div className={styles.metricCard}>
-                <div className={styles.metricIcon} style={{ background: '#FFFBEB' }}>
+                <div className={styles.metricIcon} style={{ background: 'rgba(217,119,6,0.15)' }}>
                   <IconCheckSquare color="var(--warning)" size={22} />
                 </div>
                 <div className={styles.metricLabel}>Время на задачи</div>
@@ -398,8 +694,12 @@ export default function AnalyticsPage() {
                       <div className={styles.doughnutContainer}>
                         <Doughnut data={doughnutData} options={doughnutOptions} />
                         <div className={styles.doughnutCenter}>
-                          <div className={styles.doughnutCenterLabel}>Всего</div>
-                          <div className={styles.doughnutCenterValue}>{formatMinutes(analytics.totalMinutes)}</div>
+                          <div className={styles.doughnutCenterLabel}>
+                            {doughnutHovered ? doughnutHovered.label : 'Всего'}
+                          </div>
+                          <div className={styles.doughnutCenterValue}>
+                            {doughnutHovered ? formatMinutes(doughnutHovered.minutes) : formatMinutes(analytics.totalMinutes)}
+                          </div>
                         </div>
                       </div>
                     )
@@ -410,7 +710,7 @@ export default function AnalyticsPage() {
                 <div className={styles.legendList}>
                   {analytics.pie.map((segment) => (
                     <div key={segment.key} className={styles.legendItem}>
-                      <span className={styles.legendDot} style={{ backgroundColor: segment.color }} />
+                      <span className={styles.legendDot} style={{ backgroundColor: getPieColor(segment.key, isDark, segment.color) }} />
                       <span className={styles.legendLabel}>{segment.label}</span>
                       <span className={styles.legendValue}>{formatMinutes(segment.minutes)}</span>
                     </div>
@@ -482,8 +782,103 @@ export default function AnalyticsPage() {
             </div>
           </>
         )}
+
+        {/* ── Enhanced Analytics ── */}
+        {authorized && (
+          <div className={styles.enhancedSection}>
+            <div className={styles.periodBar}>
+              <span className={styles.periodLabel}>Расширенная аналитика</span>
+              <div className={styles.periodBtns}>
+                {PERIODS.map((p) => (
+                  <button
+                    key={p.days}
+                    type="button"
+                    className={`${styles.periodBtn}${activePeriod === p.days ? ' ' + styles.periodBtnActive : ''}`}
+                    onClick={() => setActivePeriod(p.days)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Heatmap + Distribution */}
+            <div className={styles.chartsGrid}>
+              <div className={styles.chartCard}>
+                <div>
+                  <div className={styles.chartCardTitle}>Тепловая карта активности</div>
+                  <div className={styles.chartCardSub}>Среднее кол-во запланированных минут по дням и часам</div>
+                </div>
+                {enhancedLoading || !heatmapData ? (
+                  <Sk h={280} radius={8} />
+                ) : (
+                  <HeatmapGrid data={heatmapData} />
+                )}
+              </div>
+
+              <div className={styles.chartCard}>
+                <div>
+                  <div className={styles.chartCardTitle}>Распределение по типам</div>
+                  <div className={styles.chartCardSub}>Время по типам блоков в расписании</div>
+                </div>
+                {enhancedLoading || !distData ? (
+                  <div className={styles.skeletonChart}>
+                    {Array.from({ length: 5 }).map((_, i) => <Sk key={i} h={22} radius={4} />)}
+                  </div>
+                ) : (
+                  <DistributionChart data={distData} />
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── По тегам ── */}
+        {!tagStatsLoading && tagStats && tagStats.length > 0 && (
+          <div className={styles.enhancedSection}>
+            <div className={styles.sectionTitle}>По тегам</div>
+            <div className={styles.chartCard}>
+              <div>
+                <div className={styles.chartCardTitle}>Задачи по тегам</div>
+                <div className={styles.chartCardSub}>Всего и выполнено задач для каждого тега</div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
+                {tagStats.map((stat) => {
+                  const pct = stat.total > 0 ? Math.round((stat.completed / stat.total) * 100) : 0;
+                  return (
+                    <div key={stat.tagId} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ width: 10, height: 10, borderRadius: '50%', background: stat.color, flexShrink: 0, display: 'inline-block' }} />
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{stat.name}</span>
+                        </div>
+                        <span style={{ fontSize: 12, color: 'var(--text-sec)', whiteSpace: 'nowrap' }}>
+                          {stat.completed}/{stat.total} · {pct}%
+                        </span>
+                      </div>
+                      <div style={{ height: 6, borderRadius: 3, background: 'var(--border)', overflow: 'hidden' }}>
+                        <div style={{ height: '100%', width: `${pct}%`, borderRadius: 3, background: stat.color, transition: 'width 400ms ease' }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+        {tagStatsLoading && (
+          <div className={styles.enhancedSection}>
+            <div className={styles.sectionTitle}>По тегам</div>
+            <div className={styles.chartCard}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {Array.from({ length: 3 }).map((_, i) => <Sk key={i} h={36} radius={6} />)}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
+    </>
   );
 }
 

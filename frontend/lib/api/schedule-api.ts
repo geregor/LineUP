@@ -1,4 +1,6 @@
 import { HttpClient } from '@/lib/http-client';
+import { AuthStore } from '@/lib/auth-store';
+import { config } from '@/lib/config';
 import { ScheduleEntry, ScheduleEntryUpdateResult, ScheduleRebuildResult, ScheduleSnapshot, ScheduleSnapshotRestoreResult } from '@/types/api';
 
 export class ScheduleApi {
@@ -34,5 +36,18 @@ export class ScheduleApi {
 
   restoreSnapshot(id: string) {
     return this.client.post<ScheduleSnapshotRestoreResult>(`/schedule/snapshots/${id}/restore`);
+  }
+
+  async exportICal(from: string, to: string): Promise<void> {
+    const token = AuthStore.getAccessToken();
+    const url = `${config.apiBaseUrl}/schedule/export?format=ical&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token ?? ''}` } });
+    if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+    const blob = await res.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'schedule.ics';
+    link.click();
+    URL.revokeObjectURL(link.href);
   }
 }

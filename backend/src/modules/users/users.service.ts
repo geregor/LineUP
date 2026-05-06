@@ -13,13 +13,14 @@ export class UsersService {
     return this.prisma.user.findUnique({ where: { id } });
   }
 
-  create(input: { email: string; passwordHash: string; name: string; timezone?: string }) {
+  create(input: { email: string; passwordHash: string; name: string; timezone?: string; isVerified?: boolean }) {
     return this.prisma.user.create({
       data: {
         email: input.email,
         passwordHash: input.passwordHash,
         name: input.name,
         timezone: input.timezone,
+        isVerified: input.isVerified,
       },
     });
   }

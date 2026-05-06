@@ -1,12 +1,15 @@
+import './instrument';
 import 'reflect-metadata';
-import { RequestMethod, ValidationPipe } from '@nestjs/common';
+import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { setupExpressErrorHandler } from '@sentry/nestjs';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './modules/app/app.module';
 import { HttpExceptionFilter } from './modules/common/http-exception.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { cors: true });
+  app.useLogger(new Logger());
 
   const prefix = process.env.API_PREFIX ?? '/api/v1';
   app.setGlobalPrefix(prefix, {
@@ -39,8 +42,11 @@ async function bootstrap() {
   const swaggerDoc = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup(swaggerPath, app, swaggerDoc);
 
+  setupExpressErrorHandler(app.getHttpAdapter().getInstance());
+
   const port = Number(process.env.PORT ?? 3001);
   await app.listen(port);
+  app.flushLogs();
 }
 
 bootstrap();

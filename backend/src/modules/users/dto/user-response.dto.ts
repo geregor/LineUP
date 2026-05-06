@@ -25,6 +25,9 @@ export class UserResponseDto {
   @ApiProperty({ example: '22:00:00', nullable: true })
   preferredDayEnd!: string | null;
 
+  @ApiProperty({ example: '2026-05-04', nullable: true })
+  lastEodRescheduleDate!: string | null;
+
   @ApiProperty({ example: '2026-03-15T09:00:00Z' })
   createdAt!: string;
 

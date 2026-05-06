@@ -1,0 +1,597 @@
+/* ─── Reset browser defaults inside panel ────────────────── */
+.panel {
+  h1, h2, h3, h4, h5, h6, p, ul, ol, li {
+    margin: 0;
+    padding: 0;
+  }
+}
+
+/* ─── Overlay ─────────────────────────────────────────────── */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  z-index: 100;
+  animation: fadeIn 150ms ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ─── Panel ───────────────────────────────────────────────── */
+.panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 380px;
+  max-width: 100vw;
+  background: var(--surface);
+  box-shadow: -4px 0 32px rgba(0, 0, 0, 0.15);
+  display: flex;
+  flex-direction: column;
+  z-index: 101;
+  animation: slideIn 180ms ease-out;
+  overflow: hidden;
+}
+
+@keyframes slideIn {
+  from { transform: translateX(100%); }
+  to   { transform: translateX(0); }
+}
+
+/* ─── Mobile-only elements ───────────────────────────────── */
+.mobileHandle { display: none; }
+.mobileSheetHeader { display: none; }
+.mobilePriorityBadge { display: none; }
+.mobileTitle { display: none; }
+.mobileTags { display: none; }
+
+/* ─── Tags (shown on mobile) ──────────────────────────────── */
+.tagsSection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tagPill {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-alt);
+  color: var(--text-sec);
+}
+
+/* ─── Mobile subtask circular checkbox ────────────────────── */
+.subtaskCircle {
+  display: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  border: 2px solid var(--border);
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 150ms, border-color 150ms;
+}
+
+.subtaskCircleDone {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+@keyframes slideUp {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+
+@media (max-width: 640px) {
+  .panel {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    height: 88%;
+    border-radius: 24px 24px 0 0;
+    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.18);
+    animation: slideUp 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  /* show mobile-specific elements */
+  .mobileHandle {
+    display: flex;
+    justify-content: center;
+    padding: 10px 0 4px;
+    flex-shrink: 0;
+
+    &::after {
+      content: '';
+      width: 36px;
+      height: 5px;
+      border-radius: 3px;
+      background: var(--border);
+      display: block;
+    }
+  }
+
+  .mobileSheetHeader {
+    display: flex;
+    align-items: center;
+    padding: 4px 16px 12px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .mobileSheetTitle {
+    flex: 1;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .mobilePriorityBadge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 6px;
+  }
+
+  .mobileTitle {
+    display: block;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.3;
+    margin-bottom: 4px;
+  }
+
+  .mobilePriorityBadge {
+    margin-bottom: 12px;
+  }
+
+  .mobilePriorityDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .mobileTags {
+    display: block;
+  }
+
+  .title {
+    font-size: 20px;
+    font-weight: 700;
+  }
+
+  /* hide desktop header on mobile */
+  .header { display: none !important; }
+
+  .body {
+    padding: 12px 16px 16px;
+    gap: 10px;
+  }
+
+  .mobileTitle {
+    margin-bottom: 0;
+  }
+
+  .mobilePriorityBadge {
+    margin-bottom: 0;
+  }
+
+  .infoGrid {
+    gap: 6px;
+  }
+
+  .infoCell {
+    padding: 8px 10px;
+  }
+
+  .section {
+    gap: 6px;
+  }
+
+  .infoCell {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .infoCellLabel {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  /* circular subtask checkboxes on mobile */
+  .subtaskCircle { display: flex; }
+
+  .subtaskItem {
+    background: transparent;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+
+    &:last-child { border-bottom: none; }
+    &:hover { background: transparent; }
+  }
+
+  .footer {
+    padding: 12px 16px 24px;
+  }
+
+  .footerBtnEdit {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: var(--surface-alt);
+    color: var(--text);
+    border: 1.5px solid var(--border);
+  }
+
+  .footerBtnDelete {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+}
+
+/* ─── Header ──────────────────────────────────────────────── */
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px 20px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.headerInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.statusPending    { background: var(--surface-alt); color: var(--text-sec); }
+.statusScheduled  { background: #EFF6FF; color: #2563EB; }
+.statusInProgress { background: #FFFBEB; color: #D97706; }
+.statusDone       { background: #ECFDF5; color: #059669; }
+.statusCancelled  { background: var(--surface-alt); color: var(--text-muted); }
+.priorityHigh     { background: #FFF5F5; color: var(--error); }
+.priorityMed      { background: #FFFBEB; color: #D97706; }
+.priorityLow      { background: #ECFDF5; color: #059669; }
+
+.closeBtn {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: var(--surface-alt);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text-sec);
+  transition: background 150ms;
+
+  &:hover { background: var(--border); }
+}
+
+/* ─── Body ────────────────────────────────────────────────── */
+.body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+
+  &::-webkit-scrollbar { width: 4px; }
+  &::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+}
+
+/* ─── Description ─────────────────────────────────────────── */
+.desc {
+  font-size: 13px;
+  color: var(--text-sec);
+  line-height: 1.6;
+  margin: 0;
+  padding: 0;
+}
+
+/* ─── Info grid ───────────────────────────────────────────── */
+.infoGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.infoCell {
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.infoCellLabel {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+  margin-bottom: 3px;
+}
+
+.infoCellValue {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.infoCellValueOverdue {
+  color: var(--error);
+}
+
+/* ─── Section ─────────────────────────────────────────────── */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sectionTitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-sec);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sectionCount {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  padding: 2px 7px;
+  border-radius: 20px;
+}
+
+/* ─── Progress bar ────────────────────────────────────────── */
+.progressBar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--success, #38A169);
+  transition: width 300ms ease;
+}
+
+/* ─── Subtask item ────────────────────────────────────────── */
+.subtaskItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  cursor: pointer;
+  user-select: none;
+  transition: background 120ms;
+
+  &:hover { background: var(--surface-alt); }
+  &:active { background: var(--border); }
+}
+
+.subtaskItemToggling {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.subtaskTitle {
+  flex: 1;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.subtaskTitleDone {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.subtaskDur {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ─── Add subtask form ────────────────────────────────────── */
+.addSubtaskForm {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.addSubtaskInput {
+  flex: 1;
+  height: 34px;
+  padding: 0 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text);
+  outline: none;
+  transition: border-color 150ms;
+
+  &:focus { border-color: var(--primary); }
+  &::placeholder { color: var(--text-muted); }
+}
+
+.addSubtaskBtn {
+  height: 34px;
+  padding: 0 12px;
+  background: var(--primary);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 150ms;
+
+  &:disabled { opacity: 0.55; cursor: not-allowed; }
+  &:hover:not(:disabled) { opacity: 0.85; }
+}
+
+/* ─── Dependency item ─────────────────────────────────────── */
+.depItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.depDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.depTitle {
+  flex: 1;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.depStatus {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.depRemoveBtn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms, color 120ms;
+
+  &:hover { background: #FFF5F5; color: var(--error); }
+}
+
+/* ─── Empty ───────────────────────────────────────────────── */
+.emptyNote {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 8px;
+  border: 1.5px dashed var(--border);
+  border-radius: 8px;
+}
+
+/* ─── Loading ─────────────────────────────────────────────── */
+.loadingNote {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 12px;
+}
+
+/* ─── Footer ──────────────────────────────────────────────── */
+.footer {
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.footerBtn {
+  flex: 1;
+  height: 36px;
+  border: none;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 150ms;
+}
+
+.footerBtnEdit {
+  background: var(--text);
+  color: var(--surface);
+  &:hover { opacity: 0.85; }
+}
+
+.footerBtnDelete {
+  background: #FFF5F5;
+  color: var(--error);
+  border: 1px solid rgba(229,62,62,0.25);
+  &:hover { background: #FED7D7; }
+}

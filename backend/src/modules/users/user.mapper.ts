@@ -10,6 +10,7 @@ export function toUserResponse(user: User) {
     notificationHoursBefore: user.notificationHoursBefore,
     preferredDayStart: user.preferredDayStart ? formatTime(user.preferredDayStart) : null,
     preferredDayEnd: user.preferredDayEnd ? formatTime(user.preferredDayEnd) : null,
+    lastEodRescheduleDate: user.lastEodRescheduleDate ?? null,
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
   };

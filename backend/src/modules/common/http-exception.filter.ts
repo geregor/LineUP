@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
+import * as Sentry from '@sentry/nestjs';
 import { Response } from 'express';
 import { ApiError } from './errors';
 
@@ -27,6 +28,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
+      if (status >= 500) Sentry.captureException(exception);
+
       const response = exception.getResponse() as any;
       const message =
         typeof response?.message === 'string'
@@ -53,6 +56,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       });
     }
 
+    Sentry.captureException(exception);
     return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       error: {
         code: 'INTERNAL_ERROR',

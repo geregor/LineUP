@@ -1,11 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import * as crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { ApiError } from '../common/errors';
+import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
-import type { User } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import type { Prisma, User } from '@prisma/client';
 
 @Injectable()
 export class AuthService {
@@ -13,6 +16,9 @@ export class AuthService {
     private readonly users: UsersService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly prisma: PrismaService,
+    @Inject(forwardRef(() => NotificationsService))
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async register(input: {
@@ -20,7 +26,7 @@ export class AuthService {
     password: string;
     name: string;
     timezone?: string;
-  }): Promise<{ user: User; tokens: { accessToken: string; refreshToken: string } }> {
+  }): Promise<{ message: string }> {
     const existing = await this.users.findByEmail(input.email);
     if (existing) throw new ApiError('CONFLICT', 'Email already in use');
 
@@ -32,8 +38,8 @@ export class AuthService {
       timezone: input.timezone,
     });
 
-    const tokens = await this.issueTokens({ userId: user.id, email: user.email });
-    return { user, tokens };
+    await this.issueVerificationEmail(user);
+    return { message: 'Verification email sent' };
   }
 
   async login(input: {
@@ -45,51 +51,124 @@ export class AuthService {
 
     const ok = await bcrypt.compare(input.password, user.passwordHash);
     if (!ok) throw new ApiError('UNAUTHORIZED', 'Invalid credentials');
+    if (!user.isVerified) throw new ApiError('FORBIDDEN', 'Email not verified');
 
     const tokens = await this.issueTokens({ userId: user.id, email: user.email });
     return { user, tokens };
   }
 
   async refresh(input: { refreshToken: string }): Promise<{ accessToken: string; refreshToken: string }> {
-    try {
-      const secret = this.config.get<string>('JWT_REFRESH_SECRET') ?? 'dev_refresh_secret';
-      const payload = await this.jwt.verifyAsync<{ sub: string; email: string }>(input.refreshToken, {
-        secret,
-      });
+    const secret = this.config.get<string>('JWT_REFRESH_SECRET') ?? 'dev_refresh_secret';
 
-      const tokens = await this.issueTokens({ userId: payload.sub, email: payload.email });
-      return tokens;
+    let payload: { sub: string; email: string };
+    try {
+      payload = await this.jwt.verifyAsync<{ sub: string; email: string }>(input.refreshToken, { secret });
     } catch {
       throw new ApiError('UNAUTHORIZED', 'Invalid refresh token');
     }
+
+    const tokenHash = this.hashToken(input.refreshToken);
+    const stored = await this.prisma.refreshToken.findFirst({ where: { tokenHash } });
+
+    if (!stored || stored.expiresAt < new Date()) {
+      // Token not in DB or already expired — could be replay attack; revoke all tokens for this user
+      if (stored) await this.prisma.refreshToken.deleteMany({ where: { userId: payload.sub } });
+      throw new ApiError('UNAUTHORIZED', 'Invalid refresh token');
+    }
+
+    // Rotate: delete consumed token, issue new pair
+    await this.prisma.refreshToken.delete({ where: { id: stored.id } });
+    return this.issueTokens({ userId: payload.sub, email: payload.email });
   }
 
-  async logout(): Promise<{ success: true }> {
-    // MVP: refresh tokens are stateless, so logout is a no-op server-side.
+  async logout(input: { refreshToken: string }): Promise<{ success: true }> {
+    const tokenHash = this.hashToken(input.refreshToken);
+    await this.prisma.refreshToken.deleteMany({ where: { tokenHash } });
     return { success: true };
   }
 
   async requestPasswordReset(input: { email: string }): Promise<{ success: true }> {
     const user = await this.users.findByEmail(input.email);
-    if (!user) {
-      throw new ApiError('NOT_FOUND', 'User with this email was not found');
-    }
+    // Always return success to avoid user enumeration
+    if (!user) return { success: true };
+
+    // Invalidate any previous reset tokens for this user
+    await this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    await this.prisma.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: this.hashToken(rawToken),
+        expiresAt: new Date(Date.now() + 3_600_000), // 1 hour
+      },
+    });
+
+    const frontendUrl = this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3000';
+    await this.notificationsService.sendPasswordResetEmail({
+      to: user.email,
+      userName: user.name,
+      resetUrl: `${frontendUrl}/reset-password#token=${rawToken}`,
+    });
 
     return { success: true };
   }
 
-  async confirmPasswordReset(input: { email: string; password: string; passwordConfirm: string }): Promise<{ success: true }> {
+  async verifyEmail(input: { token: string }): Promise<{ user: User; tokens: { accessToken: string; refreshToken: string } }> {
+    const tokenHash = this.hashToken(input.token);
+    const record = await this.prisma.emailVerificationToken.findFirst({ where: { tokenHash } });
+
+    if (!record || record.expiresAt < new Date()) {
+      if (record) await this.prisma.emailVerificationToken.delete({ where: { id: record.id } });
+      throw new ApiError('UNAUTHORIZED', 'Invalid or expired verification link');
+    }
+
+    const [user, tokens] = await this.prisma.$transaction(async (tx) => {
+      const updatedUser = await tx.user.update({
+        where: { id: record.userId },
+        data: { isVerified: true },
+      });
+
+      await tx.emailVerificationToken.deleteMany({ where: { userId: record.userId } });
+
+      return [
+        updatedUser,
+        await this.issueTokens({ userId: updatedUser.id, email: updatedUser.email }, tx),
+      ] as const;
+    });
+
+    return { user, tokens };
+  }
+
+  async resendVerification(input: { email: string }): Promise<{ success: true }> {
+    const user = await this.users.findByEmail(input.email);
+    if (!user || user.isVerified) return { success: true };
+
+    await this.prisma.emailVerificationToken.deleteMany({ where: { userId: user.id } });
+    await this.issueVerificationEmail(user);
+    return { success: true };
+  }
+
+  async confirmPasswordReset(input: { token: string; password: string; passwordConfirm: string }): Promise<{ success: true }> {
     if (input.password !== input.passwordConfirm) {
       throw new ApiError('VALIDATION_ERROR', 'Passwords do not match');
     }
 
-    const user = await this.users.findByEmail(input.email);
-    if (!user) {
-      throw new ApiError('NOT_FOUND', 'User with this email was not found');
+    const tokenHash = this.hashToken(input.token);
+    const record = await this.prisma.passwordResetToken.findFirst({ where: { tokenHash } });
+
+    if (!record || record.expiresAt < new Date()) {
+      if (record) await this.prisma.passwordResetToken.delete({ where: { id: record.id } });
+      throw new ApiError('UNAUTHORIZED', 'Invalid or expired reset token');
     }
 
     const passwordHash = await bcrypt.hash(input.password, 10);
-    await this.users.updatePasswordByEmail(input.email, passwordHash);
+    await Promise.all([
+      this.prisma.user.update({ where: { id: record.userId }, data: { passwordHash } }),
+      this.prisma.passwordResetToken.delete({ where: { id: record.id } }),
+      this.prisma.refreshToken.deleteMany({ where: { userId: record.userId } }),
+    ]);
+
     return { success: true };
   }
 
@@ -119,6 +198,12 @@ export class AuthService {
         passwordHash,
         name: payload.name ?? payload.email.split('@')[0],
         timezone: 'Europe/Moscow',
+        isVerified: true,
+      });
+    } else if (!user.isVerified) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { isVerified: true },
       });
     }
 
@@ -133,7 +218,7 @@ export class AuthService {
   private async issueTokens(input: {
     userId: string;
     email: string;
-  }): Promise<{ accessToken: string; refreshToken: string }> {
+  }, prisma: PrismaService | Prisma.TransactionClient = this.prisma): Promise<{ accessToken: string; refreshToken: string }> {
     const accessToken = await this.jwt.signAsync({ sub: input.userId, email: input.email } as any);
 
     const refreshSecret = this.config.get<string>('JWT_REFRESH_SECRET') ?? 'dev_refresh_secret';
@@ -143,6 +228,46 @@ export class AuthService {
       { secret: refreshSecret, expiresIn: refreshExpiresIn as any },
     );
 
+    const expiresAt = this.parseExpiresIn(refreshExpiresIn);
+    await prisma.refreshToken.create({
+      data: {
+        userId: input.userId,
+        tokenHash: this.hashToken(refreshToken),
+        expiresAt,
+      },
+    });
+
     return { accessToken, refreshToken };
+  }
+
+  private hashToken(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  private async issueVerificationEmail(user: User): Promise<void> {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    await this.prisma.emailVerificationToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: this.hashToken(rawToken),
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      },
+    });
+
+    const frontendUrl = this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3000';
+    const verifyUrl = `${frontendUrl}/verify-email#token=${rawToken}`;
+
+    await this.notificationsService.sendVerificationEmail({
+      to: user.email,
+      userName: user.name,
+      verifyUrl,
+    });
+  }
+
+  private parseExpiresIn(expiresIn: string): Date {
+    const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
+    const match = expiresIn.match(/^(\d+)([smhd])$/);
+    if (!match) return new Date(Date.now() + 30 * 86400 * 1000);
+    return new Date(Date.now() + parseInt(match[1]) * (units[match[2]] ?? 86400) * 1000);
   }
 }

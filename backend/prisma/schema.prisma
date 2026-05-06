@@ -45,11 +45,6 @@ enum EntrySource {
   recommendation
 }
 
-enum PeriodType {
-  day
-  week
-}
-
 enum RecommendationType {
   move_task
   split_task
@@ -82,26 +77,71 @@ model User {
   id                   String   @id @default(uuid()) @db.Uuid
   email                String   @unique @db.VarChar(255)
   passwordHash         String   @map("password_hash") @db.VarChar(255)
+  isVerified           Boolean  @default(false) @map("is_verified")
   name                 String   @db.VarChar(120)
   timezone             String   @default("Europe/Moscow") @db.VarChar(64)
   notificationsEnabled    Boolean   @default(true) @map("notifications_enabled")
   notificationHoursBefore Int       @default(24)   @map("notification_hours_before")
   preferredDayStart       DateTime? @map("preferred_day_start") @db.Time(0)
   preferredDayEnd         DateTime? @map("preferred_day_end") @db.Time(0)
+  lastEodRescheduleDate   String?   @map("last_eod_reschedule_date") @db.VarChar(10)
   createdAt            DateTime @default(now()) @map("created_at")
   updatedAt            DateTime @updatedAt @map("updated_at")
 
-  tasks           Task[]
-  timeBlocks      TimeBlock[]
-  scheduleEntries ScheduleEntry[]
-  scheduleSnapshots ScheduleSnapshot[]
-  loadMetrics     LoadMetric[]
-  recommendations Recommendation[]
-  notifications   NotificationLog[]
-  googleIntegration GoogleIntegration?
+  tasks               Task[]
+  timeBlocks          TimeBlock[]
+  scheduleEntries     ScheduleEntry[]
+  scheduleSnapshots   ScheduleSnapshot[]
+  recommendations     Recommendation[]
+  notifications       NotificationLog[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+  googleIntegration   GoogleIntegration?
   googleCalendarEventLinks GoogleCalendarEventLink[]
+  tags                Tag[]
+  pushSubscriptions   PushSubscription[]
 
   @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @map("token_hash") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tokenHash])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @map("token_hash") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tokenHash])
+  @@map("password_reset_tokens")
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @map("token_hash") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tokenHash])
+  @@map("email_verification_tokens")
 }
 
 model GoogleIntegration {
@@ -115,12 +155,16 @@ model GoogleIntegration {
   calendarId          String   @default("primary") @map("calendar_id") @db.VarChar(255)
   isCalendarConnected Boolean  @default(true) @map("is_calendar_connected")
   lastSyncedAt        DateTime? @map("last_synced_at")
+  watchChannelId      String?   @map("watch_channel_id") @db.VarChar(255)
+  watchResourceId     String?   @map("watch_resource_id") @db.VarChar(255)
+  watchExpiry         DateTime? @map("watch_expiry")
   createdAt           DateTime @default(now()) @map("created_at")
   updatedAt           DateTime @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([googleEmail])
+  @@index([watchChannelId])
   @@map("google_integrations")
 }
 
@@ -155,18 +199,42 @@ model Task {
   status         TaskStatus @default(pending)
   isSplitAllowed Boolean    @default(false) @map("is_split_allowed")
   scheduledMinutes Int      @default(0) @map("scheduled_minutes")
+  isOverdue      Boolean    @default(false) @map("is_overdue")
+  repeatRule     String?    @map("repeat_rule") @db.VarChar(128)
   completedAt    DateTime?  @map("completed_at")
+  parentId       String?    @map("parent_id") @db.Uuid
   createdAt      DateTime   @default(now()) @map("created_at")
   updatedAt      DateTime   @updatedAt @map("updated_at")
 
   user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent          Task?            @relation("TaskSubtasks", fields: [parentId], references: [id], onDelete: SetNull)
+  subtasks        Task[]           @relation("TaskSubtasks")
+  dependencies    TaskDependency[] @relation("TaskDependencies")
+  dependedBy      TaskDependency[] @relation("TaskDependsOn")
   scheduleEntries ScheduleEntry[]
   recommendations Recommendation[]
   notifications   NotificationLog[] @relation("NotificationTask")
+  taskTags        TaskTag[]
 
   @@index([userId, status])
+  @@index([userId, parentId])
+  @@index([parentId, status])
   @@index([deadline])
   @@map("tasks")
+}
+
+model TaskDependency {
+  id          String @id @default(uuid()) @db.Uuid
+  taskId      String @map("task_id") @db.Uuid
+  dependsOnId String @map("depends_on_id") @db.Uuid
+
+  task      Task @relation("TaskDependencies", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOn Task @relation("TaskDependsOn", fields: [dependsOnId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, dependsOnId])
+  @@index([taskId])
+  @@index([dependsOnId])
+  @@map("task_dependencies")
 }
 
 model TimeBlock {
@@ -247,27 +315,6 @@ model ScheduleSnapshotItem {
   @@map("schedule_snapshot_items")
 }
 
-model LoadMetric {
-  id           String     @id @default(uuid()) @db.Uuid
-  userId       String     @map("user_id") @db.Uuid
-  periodType   PeriodType @map("period_type")
-  periodStart  DateTime   @map("period_start") @db.Date
-  periodEnd    DateTime   @map("period_end") @db.Date
-  totalMinutes Int        @map("total_minutes")
-  busyMinutes  Int        @map("busy_minutes")
-  freeMinutes  Int        @map("free_minutes")
-  taskMinutes  Int        @map("task_minutes")
-  fixedMinutes Int        @map("fixed_minutes")
-  loadIndex    Decimal    @map("load_index") @db.Decimal(5, 2)
-  overloadRisk Decimal    @map("overload_risk") @db.Decimal(5, 2)
-  createdAt    DateTime   @default(now()) @map("created_at")
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId, periodType, periodStart])
-  @@map("load_metrics")
-}
-
 model Recommendation {
   id          String             @id @default(uuid()) @db.Uuid
   userId      String             @map("user_id") @db.Uuid
@@ -286,7 +333,6 @@ model Recommendation {
 
   user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   task Task? @relation(fields: [taskId], references: [id], onDelete: SetNull)
-  notifications NotificationLog[] @relation("NotificationRecommendation")
 
   @@index([userId, isApplied, createdAt])
   @@map("recommendations")
@@ -296,7 +342,6 @@ model NotificationLog {
   id          String             @id @default(uuid()) @db.Uuid
   userId      String             @map("user_id") @db.Uuid
   relatedTaskId String?          @map("related_task_id") @db.Uuid
-  relatedRecommendationId String? @map("related_recommendation_id") @db.Uuid
   channel     NotificationChannel
   type        NotificationType
   title       String             @db.VarChar(200)
@@ -310,10 +355,49 @@ model NotificationLog {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   relatedTask Task? @relation("NotificationTask", fields: [relatedTaskId], references: [id], onDelete: SetNull)
-  relatedRecommendation Recommendation? @relation("NotificationRecommendation", fields: [relatedRecommendationId], references: [id], onDelete: SetNull)
 
   @@index([userId, status, createdAt])
+  @@index([userId, channel, type, sentAt])
   @@index([relatedTaskId])
-  @@index([relatedRecommendationId])
   @@map("notification_logs")
+}
+
+model Tag {
+  id       String  @id @default(uuid()) @db.Uuid
+  userId   String  @map("user_id") @db.Uuid
+  name     String  @db.VarChar(50)
+  color    String  @default("#6B7280") @db.VarChar(32)
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskTags TaskTag[]
+
+  @@unique([userId, name])
+  @@index([userId])
+  @@map("tags")
+}
+
+model TaskTag {
+  taskId String @map("task_id") @db.Uuid
+  tagId  String @map("tag_id") @db.Uuid
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, tagId])
+  @@map("task_tags")
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  endpoint  String   @db.VarChar(500)
+  p256dh    String   @map("p256dh") @db.VarChar(512)
+  auth      String   @db.VarChar(256)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, endpoint])
+  @@index([userId])
+  @@map("push_subscriptions")
 }

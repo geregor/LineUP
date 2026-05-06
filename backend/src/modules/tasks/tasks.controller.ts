@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { Request } from 'express';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Request, Response } from 'express';
 import { TaskStatus } from '@prisma/client';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt.guard';
@@ -31,7 +31,7 @@ export class TasksController {
       deadline: body.deadline ? new Date(body.deadline) : undefined,
       preferredStart: body.preferredStart ? new Date(body.preferredStart) : undefined,
     });
-    return toTaskResponse(task);
+    return toTaskResponse(task as any);
   }
 
   @Get()
@@ -39,35 +39,51 @@ export class TasksController {
   @ApiQuery({ name: 'status', required: false, enum: TaskStatus })
   @ApiQuery({ name: 'from', required: false, description: 'Дата от (ISO 8601)' })
   @ApiQuery({ name: 'to', required: false, description: 'Дата до (ISO 8601)' })
-  @ApiQuery({ name: 'page', required: false, example: 1 })
-  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  @ApiQuery({ name: 'cursor', required: false, description: 'ID последней задачи предыдущей страницы' })
+  @ApiQuery({ name: 'limit', required: false, example: 50 })
+  @ApiQuery({ name: 'tagId', required: false, description: 'Фильтр по тегу' })
   @ApiOkResponse({ description: 'Список задач', type: TaskListResponseDto })
   async list(
     @Req() req: AuthedRequest,
     @Query('status') status?: TaskStatus,
     @Query('from') from?: string,
     @Query('to') to?: string,
-    @Query('page') pageRaw?: string,
+    @Query('cursor') cursor?: string,
     @Query('limit') limitRaw?: string,
+    @Query('tagId') tagId?: string,
   ) {
     const userId = req.user?.userId;
     if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
 
-    const page = Math.max(1, Number(pageRaw ?? 1));
-    const limit = Math.min(100, Math.max(1, Number(limitRaw ?? 20)));
+    const limit = Math.min(100, Math.max(1, Number(limitRaw ?? 50)));
 
-    const [items, total] = await this.tasks.list(userId, {
+    const result = await this.tasks.list(userId, {
       status,
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
-      page,
+      cursor: cursor || undefined,
       limit,
+      tagId: tagId || undefined,
     });
 
     return {
-      items: items.map(toTaskListItem),
-      meta: { page, limit, total },
+      items: result.items.map(toTaskListItem),
+      nextCursor: result.nextCursor,
+      meta: { limit, total: result.total },
     };
+  }
+
+  @Get('export')
+  @ApiOperation({ summary: 'Экспорт задач в CSV' })
+  @ApiQuery({ name: 'format', required: true, example: 'csv' })
+  async exportCSV(@Req() req: AuthedRequest, @Res() res: Response) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+
+    const csv = await this.tasks.exportCSV(userId);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="lineup-tasks.csv"');
+    res.send('﻿' + csv);
   }
 
   @Get(':id')
@@ -77,7 +93,7 @@ export class TasksController {
     const userId = req.user?.userId;
     if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
     const task = await this.tasks.getById(userId, id);
-    return toTaskResponse(task);
+    return toTaskResponse(task as any);
   }
 
   @Patch(':id')
@@ -93,7 +109,7 @@ export class TasksController {
       data.preferredStart = body.preferredStart === null ? null : new Date(body.preferredStart);
     }
 
-    const res = await this.tasks.update(userId, id, data);
+    const res = await this.tasks.update(userId, id, data as any);
     if (res.count === 0) throw new ApiError('NOT_FOUND', 'Task not found');
 
     const updated = await this.tasks.getById(userId, id);
@@ -113,5 +129,38 @@ export class TasksController {
     const userId = req.user?.userId;
     if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
     return this.tasks.delete(userId, id);
+  }
+
+  @Get(':id/subtasks')
+  @ApiOperation({ summary: 'Получить подзадачи' })
+  async listSubtasks(@Req() req: AuthedRequest, @Param('id') id: string) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+    const subtasks = await this.tasks.listSubtasks(userId, id);
+    return { items: subtasks.map(toTaskListItem) };
+  }
+
+  @Post(':id/dependencies')
+  @ApiOperation({ summary: 'Добавить зависимость' })
+  async addDependency(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: { dependsOnId: string },
+  ) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+    return this.tasks.addDependency(id, body.dependsOnId, userId);
+  }
+
+  @Delete(':id/dependencies/:dependsOnId')
+  @ApiOperation({ summary: 'Удалить зависимость' })
+  async removeDependency(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('dependsOnId') dependsOnId: string,
+  ) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+    return this.tasks.removeDependency(id, dependsOnId, userId);
   }
 }

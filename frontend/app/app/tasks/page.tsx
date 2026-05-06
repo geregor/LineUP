@@ -1,11 +1,16 @@
 'use client';
 
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useApiFactory } from '@/hooks/use-api-factory';
+import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { TasksUseCase } from '@/use-cases/tasks-use-case';
-import { Task } from '@/types/api';
+import { Tag, Task, TaskDetail } from '@/types/api';
+import { TagsUseCase } from '@/use-cases/tags-use-case';
 import { Sk } from '@/components/ui/Skeleton';
+import { TagBadge } from '@/components/ui/TagBadge';
+import CreateTaskModal from '@/components/tasks/CreateTaskModal';
+import TaskDetailPanel from '@/components/tasks/TaskDetailPanel';
 import styles from './page.module.scss';
 
 /* ─── helpers ─────────────────────────────────────────────────── */
@@ -46,31 +51,266 @@ function isOverdue(task: Task) {
   return new Date(task.deadline) < new Date();
 }
 
-function toDatetimeLocal(iso: string | null) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+/* ─── helpers ─────────────────────────────────────────────────── */
+
+const PRIO_COLOR: Record<number, string> = { 3: 'var(--error)', 2: 'var(--warning)', 1: 'var(--text-muted)' };
+
+function fmtShortDate(date: Date) {
+  return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 }
 
-function toDateLocal(iso: string | null) {
-  if (!iso) return '';
-  return new Date(iso).toISOString().slice(0, 10);
+function groupByDeadline(tasks: Task[]) {
+  const today = new Date(); today.setHours(0,0,0,0);
+  const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+  const dayAfterTomorrow = new Date(today); dayAfterTomorrow.setDate(today.getDate() + 2);
+
+  const buckets: Record<string, Task[]> = {};
+  const order: string[] = [];
+
+  for (const t of tasks) {
+    let key: string;
+    if (!t.deadline) {
+      key = 'no-date';
+    } else {
+      const d = new Date(t.deadline); d.setHours(0,0,0,0);
+      if (d.getTime() === today.getTime()) key = 'today';
+      else if (d.getTime() === tomorrow.getTime()) key = 'tomorrow';
+      else key = d.toISOString().slice(0, 10);
+    }
+    if (!buckets[key]) { buckets[key] = []; order.push(key); }
+    buckets[key].push(t);
+  }
+
+  const sorted = [...order].sort((a, b) => {
+    const rank = (k: string) => k === 'today' ? 0 : k === 'tomorrow' ? 1 : k === 'no-date' ? 999 : 2;
+    return rank(a) - rank(b) || a.localeCompare(b);
+  });
+
+  return sorted.map((key) => {
+    let label: string;
+    if (key === 'today') label = `Сегодня · ${fmtShortDate(today)}`;
+    else if (key === 'tomorrow') label = `Завтра · ${fmtShortDate(tomorrow)}`;
+    else if (key === 'no-date') label = 'Без дедлайна';
+    else label = fmtShortDate(new Date(key));
+    return { label, tasks: buckets[key] };
+  });
 }
 
-const FORM_DEFAULTS = {
-  title: '', description: '', deadline: '', preferredStart: '',
-  durationMin: 60, priority: 2, complexity: 2, isSplitAllowed: false,
-};
+function MobileTaskCard({ task, onToggleDone, onClick }: { task: Task; onToggleDone: () => void; onClick: () => void }) {
+  const done = task.status === 'done';
+  const dotColor = PRIO_COLOR[task.priority] ?? 'var(--text-muted)';
+
+  return (
+    <div className={`${styles.mobileTaskCard}${done ? ' ' + styles.mobileTaskCardDone : ''}`} onClick={onClick}>
+      <div
+        className={`${styles.mobileTaskCheckbox}${done ? ' ' + styles.mobileTaskCheckboxDone : ''}`}
+        onClick={(e) => { e.stopPropagation(); onToggleDone(); }}
+      >
+        {done && (
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 6 9 17l-5-5"/>
+          </svg>
+        )}
+      </div>
+      <div className={styles.mobileTaskBody}>
+        <div className={styles.mobileTaskTitleRow}>
+          <span className={styles.mobileTaskPriorityDot} style={{ background: dotColor }}/>
+          <span className={`${styles.mobileTaskTitle}${done ? ' ' + styles.mobileTaskTitleDone : ''}`}>
+            {task.title}
+          </span>
+        </div>
+        <div className={styles.mobileTaskMeta}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+          {fmtDuration(task.durationMin)}
+          {task.deadline && (
+            <>
+              <span style={{ color: 'var(--text-muted)' }}>·</span>
+              <span>{fmtDate(task.deadline)}</span>
+            </>
+          )}
+        </div>
+        {task.tags.length > 0 && (
+          <div className={styles.mobileTaskTags}>
+            {task.tags.slice(0, 3).map((tag) => (
+              <span key={tag.id} className={styles.mobileTaskTag}>#{tag.name}</span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MobileTasksSkeleton() {
+  const row = (w: string) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
+      <Sk w={20} h={20} radius={10} />
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <Sk w={w} h={13} />
+        <Sk w="40%" h={10} />
+      </div>
+      <Sk w={48} h={10} />
+    </div>
+  );
+  return (
+    <div className={styles.mobilePage}>
+      <div className={styles.mobileHeader}>
+        <div style={{ width: 36 }} />
+        <div className={styles.mobileHeaderTitle}>Задачи</div>
+        <div style={{ width: 36 }} />
+      </div>
+      <div style={{ display: 'flex', gap: 8, padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
+        <Sk w={48} h={28} radius={20} />
+        <Sk w={80} h={28} radius={20} />
+        <Sk w={72} h={28} radius={20} />
+        <Sk w={64} h={28} radius={20} />
+      </div>
+      <div style={{ padding: '10px 16px 6px' }}><Sk w={80} h={10} /></div>
+      {row('75%')}{row('55%')}{row('65%')}
+      <div style={{ padding: '10px 16px 6px' }}><Sk w={100} h={10} /></div>
+      {row('80%')}{row('60%')}
+    </div>
+  );
+}
+
+function MobileTasksView({
+  tasks, filtered, stats, priorityFilter, setPriorityFilter,
+  search, setSearch, loading,
+  onOpenCreate, onOpenDetail, onMarkDone,
+}: {
+  tasks: Task[];
+  filtered: Task[];
+  stats: { total: number; active: number; done: number; overdue: number };
+  priorityFilter: 0 | 1 | 2 | 3;
+  setPriorityFilter: (v: 0 | 1 | 2 | 3) => void;
+  search: string;
+  setSearch: (v: string) => void;
+  loading: boolean;
+  onOpenCreate: () => void;
+  onOpenDetail: (id: string) => void;
+  onMarkDone: (id: string) => void;
+}) {
+  const [showSearch, setShowSearch] = useState(false);
+  const groups = groupByDeadline(filtered);
+
+  if (loading && tasks.length === 0) return <MobileTasksSkeleton />;
+
+  const pills = [
+    { value: 0 as const, label: 'Все', count: stats.total, dot: null },
+    { value: 3 as const, label: 'Высокий', count: tasks.filter(t => t.priority === 3).length, dot: 'var(--error)' },
+    { value: 2 as const, label: 'Средний', count: tasks.filter(t => t.priority === 2).length, dot: 'var(--warning)' },
+    { value: 1 as const, label: 'Низкий', count: tasks.filter(t => t.priority === 1).length, dot: 'var(--text-muted)' },
+  ];
+
+  return (
+    <div className={styles.mobilePage}>
+      {/* Header */}
+      <div className={styles.mobileHeader}>
+        <div style={{ width: 36 }}/>
+        <div className={styles.mobileHeaderTitle}>Задачи</div>
+        <button
+          className={`${styles.mobileIconBtn}${showSearch ? ' ' + styles.mobileIconBtnActive : ''}`}
+          type="button"
+          onClick={() => { setShowSearch((v) => !v); if (showSearch) setSearch(''); }}
+        >
+          {showSearch ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          ) : (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+            </svg>
+          )}
+        </button>
+      </div>
+      {showSearch && (
+        <div className={styles.mobileSearchBar}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: 'var(--text-muted)' }}>
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+          </svg>
+          <input
+            className={styles.mobileSearchInput}
+            type="search"
+            placeholder="Поиск задач..."
+            autoFocus
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search && (
+            <button className={styles.mobileSearchClear} type="button" onClick={() => setSearch('')}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Priority pills */}
+      <div className={styles.mobilePillsRow}>
+        {pills.map((p) => {
+          const active = priorityFilter === p.value;
+          return (
+            <button
+              key={p.value}
+              type="button"
+              className={`${styles.mobilePill}${active ? ' ' + styles.mobilePillActive : ''}`}
+              onClick={() => setPriorityFilter(p.value)}
+            >
+              {p.dot && <span className={styles.mobilePillDot} style={{ background: active ? '#fff' : p.dot }}/>}
+              {p.label}
+              <span className={`${styles.mobilePillCount}${active ? ' ' + styles.mobilePillCountActive : ''}`}>
+                {p.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Grouped task list */}
+      {groups.length === 0 ? (
+        <div style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 14 }}>
+          Нет задач
+        </div>
+      ) : (
+        groups.map((group) => (
+          <div key={group.label}>
+            <div className={styles.mobileGroupLabel}>{group.label}</div>
+            <div className={styles.mobileTaskList}>
+              {group.tasks.map((task) => (
+                <MobileTaskCard
+                  key={task.id}
+                  task={task}
+                  onToggleDone={() => onMarkDone(task.id)}
+                  onClick={() => onOpenDetail(task.id)}
+                />
+              ))}
+            </div>
+          </div>
+        ))
+      )}
+
+      {/* FAB */}
+      <button className={styles.mobileFab} onClick={onOpenCreate} type="button">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+      </button>
+    </div>
+  );
+}
 
 /* ─── component ───────────────────────────────────────────────── */
 
 export default function TasksPage() {
   const authorized = useAuthGuard();
-  const { tasksApi } = useApiFactory();
+  const { tasksApi, tagsApi } = useApiFactory();
   const useCase = useMemo(() => new TasksUseCase(tasksApi), [tasksApi]);
+  const tagsUseCase = useMemo(() => new TagsUseCase(tagsApi), [tagsApi]);
 
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,24 +324,20 @@ export default function TasksPage() {
 
   const [showModal, setShowModal] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
-  const [formSaving, setFormSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const [fTitle, setFTitle] = useState('');
-  const [fDesc, setFDesc] = useState('');
-  const [fDeadline, setFDeadline] = useState('');
-  const [fPreferredStart, setFPreferredStart] = useState('');
-  const [fDuration, setFDuration] = useState(60);
-  const [fPriority, setFPriority] = useState(2);
-  const [fComplexity, setFComplexity] = useState(2);
-  const [fSplit, setFSplit] = useState(false);
 
   const [deletingIds, setDeletingIds] = useState<string[] | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const [exportingCSV, setExportingCSV] = useState(false);
+
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+
+  const [allTags, setAllTags] = useState<Tag[]>([]);
+  const [tagFilter, setTagFilter] = useState('');
 
   useEffect(() => {
     if (!authorized) return;
     void load();
+    tagsUseCase.list().then(setAllTags).catch(() => {});
   }, [authorized]);
 
   async function load() {
@@ -110,10 +346,25 @@ export default function TasksPage() {
     try {
       const res = await useCase.list();
       setTasks(res.items);
+      setNextCursor(res.nextCursor);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось загрузить задачи');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadMore() {
+    if (!nextCursor) return;
+    setLoadingMore(true);
+    try {
+      const res = await useCase.list({ cursor: nextCursor });
+      setTasks((prev) => [...prev, ...res.items]);
+      setNextCursor(res.nextCursor);
+    } catch {
+      // ignore, user can retry
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -134,6 +385,7 @@ export default function TasksPage() {
     }
 
     if (priorityFilter > 0) list = list.filter((t) => t.priority === priorityFilter);
+    if (tagFilter) list = list.filter((t) => t.tags.some((tag) => tag.id === tagFilter));
 
     list.sort((a, b) => {
       let va: number, vb: number;
@@ -149,7 +401,7 @@ export default function TasksPage() {
     });
 
     return list;
-  }, [tasks, search, statusFilter, priorityFilter, sortKey, sortDir]);
+  }, [tasks, search, statusFilter, priorityFilter, sortKey, sortDir, tagFilter]);
 
   const stats = useMemo(() => ({
     total: tasks.length,
@@ -168,58 +420,25 @@ export default function TasksPage() {
 
   function openCreate() {
     setEditingTask(null);
-    setFTitle(''); setFDesc(''); setFDeadline(''); setFPreferredStart('');
-    setFDuration(60); setFPriority(2); setFComplexity(2); setFSplit(false);
-    setFormError(null); setShowModal(true);
+    setShowModal(true);
   }
 
-  function openEdit(task: Task) {
-    setEditingTask(task);
-    setFTitle(task.title);
-    setFDesc(task.description ?? '');
-    setFDeadline(toDateLocal(task.deadline));
-    setFPreferredStart(toDatetimeLocal(task.preferredStart));
-    setFDuration(task.durationMin);
-    setFPriority(task.priority);
-    setFComplexity(task.complexity);
-    setFSplit(task.isSplitAllowed);
-    setFormError(null); setShowModal(true);
-  }
-
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!fTitle.trim()) return;
-    setFormSaving(true); setFormError(null);
-    try {
-      const payload = {
-        title: fTitle.trim(),
-        description: fDesc.trim() || undefined,
-        deadline: fDeadline ? new Date(`${fDeadline}T23:59:59`).toISOString() : undefined,
-        preferredStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : undefined,
-        durationMin: fDuration,
-        priority: fPriority,
-        complexity: fComplexity,
-        isSplitAllowed: fSplit,
-      };
-      if (editingTask) {
-        await useCase.update(editingTask.id, payload);
-      } else {
-        await useCase.create(payload);
-      }
-      setShowModal(false);
-      await load();
-    } catch (e) {
-      setFormError(e instanceof Error ? e.message : 'Не удалось сохранить задачу');
-    } finally {
-      setFormSaving(false);
-    }
+  function openEdit(task: Task | TaskDetail) {
+    setEditingTask(task as Task);
+    setShowModal(true);
+    setDetailTaskId(null);
   }
 
   async function markDone(id: string) {
+    const task = tasks.find((t) => t.id === id);
+    if (!task) return;
+    const newStatus = task.status === 'done' ? 'pending' : 'done';
+    setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status: newStatus } : t));
     try {
-      await useCase.markDone(id);
-      setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status: 'done' } : t));
-    } catch { /* ignore */ }
+      await useCase.update(id, { status: newStatus });
+    } catch {
+      setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status: task.status } : t));
+    }
   }
 
   async function confirmDelete() {
@@ -230,6 +449,7 @@ export default function TasksPage() {
       setTasks((prev) => prev.filter((t) => !deletingIds.includes(t.id)));
       setSelected((prev) => { const s = new Set(prev); deletingIds.forEach((id) => s.delete(id)); return s; });
       setDeletingIds(null);
+      setDetailTaskId(null);
     } catch { /* ignore */ } finally {
       setDeleteLoading(false);
     }
@@ -237,8 +457,28 @@ export default function TasksPage() {
 
   const allSelected = filtered.length > 0 && selected.size === filtered.length;
 
+  const anyModalOpen = showModal || !!deletingIds;
+  useKeyboardShortcuts(useMemo(() => [
+    { key: 'n', description: 'Новая задача', action: openCreate, disabled: anyModalOpen },
+    { key: 'Escape', description: 'Закрыть', action: () => { setShowModal(false); setDeletingIds(null); setDetailTaskId(null); }, disabled: !anyModalOpen && !detailTaskId },
+  ], [anyModalOpen, detailTaskId]));
+
   /* ─── render ─────────────────────────────────────────────── */
   return (
+    <>
+    <MobileTasksView
+      tasks={tasks}
+      filtered={filtered}
+      stats={stats}
+      priorityFilter={priorityFilter}
+      setPriorityFilter={setPriorityFilter}
+      search={search}
+      setSearch={setSearch}
+      loading={loading}
+      onOpenCreate={openCreate}
+      onOpenDetail={setDetailTaskId}
+      onMarkDone={(id) => void markDone(id)}
+    />
     <div className={styles.page}>
 
       {/* ── Top bar ── */}
@@ -260,9 +500,22 @@ export default function TasksPage() {
             </button>
           )}
         </div>
+        <button
+          className={styles.exportBtn}
+          title="Экспорт CSV"
+          disabled={exportingCSV}
+          onClick={async () => {
+            setExportingCSV(true);
+            try { await tasksApi.exportCSV(); } finally { setExportingCSV(false); }
+          }}
+          type="button"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
         <button className={styles.newBtn} onClick={openCreate} type="button">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14"/></svg>
           Новая задача
+          <kbd className={styles.kbdHint}>N</kbd>
         </button>
       </div>
 
@@ -327,6 +580,19 @@ export default function TasksPage() {
               <option value="priority_desc">Высокий приоритет</option>
               <option value="priority_asc">Низкий приоритет</option>
             </select>
+
+            {allTags.length > 0 && (
+              <select
+                className={styles.sortSelect}
+                value={tagFilter}
+                onChange={(e) => setTagFilter(e.target.value)}
+              >
+                <option value="">Все теги</option>
+                {allTags.map((tag) => (
+                  <option key={tag.id} value={tag.id}>{tag.name}</option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
@@ -383,6 +649,7 @@ export default function TasksPage() {
                   const done = task.status === 'done';
                   const sm = STATUS_META[task.status] ?? { label: task.status, cls: 'statusPending' };
                   const pm = PRIORITY_META[task.priority] ?? { label: String(task.priority), cls: 'priorityMed' };
+                  const hasSubtasks = task.subtasksCount > 0;
 
                   return (
                     <tr key={task.id} className={`${styles.row}${done ? ' ' + styles.rowDone : ''}${selected.has(task.id) ? ' ' + styles.rowSelected : ''}`}>
@@ -390,9 +657,39 @@ export default function TasksPage() {
                         <input type="checkbox" className={styles.checkbox} checked={selected.has(task.id)} onChange={() => toggleSelect(task.id)} />
                       </td>
                       <td className={styles.tdTitle}>
-                        <span className={styles.taskTitle}>{task.title}</span>
-                        {task.description && <span className={styles.taskDesc}>{task.description}</span>}
-                        {overdue && <span className={styles.overdueTag}>просрочено</span>}
+                        <div className={styles.tdTitleInner}>
+                          <span className={styles.titleRow}>
+                            <button
+                              type="button"
+                              className={styles.taskTitleBtn}
+                              onClick={() => setDetailTaskId(task.id)}
+                            >
+                              {task.title}
+                              {task.repeatRule && (
+                                <svg aria-label="Повторяющаяся задача" style={{ display: 'inline', marginLeft: 5, verticalAlign: 'middle', opacity: 0.5, flexShrink: 0 }} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                                </svg>
+                              )}
+                            </button>
+                            {hasSubtasks && (
+                              <span className={styles.subtaskPill}>
+                                {task.completedSubtasksCount}/{task.subtasksCount}
+                              </span>
+                            )}
+                            {overdue && <span className={styles.overdueTag}>просрочено</span>}
+                          </span>
+                          {task.tags.length > 0 && (
+                            <span className={styles.tagRow}>
+                              {task.tags.slice(0, 3).map((tag) => (
+                                <TagBadge key={tag.id} name={tag.name} color={tag.color} />
+                              ))}
+                              {task.tags.length > 3 && (
+                                <span className={styles.tagMore}>+{task.tags.length - 3}</span>
+                              )}
+                            </span>
+                          )}
+                          {task.description && <span className={styles.taskDesc}>{task.description}</span>}
+                        </div>
                       </td>
                       <td className={styles.tdStatus}>
                         <span className={`${styles.statusBadge} ${styles[sm.cls]}`}>{sm.label}</span>
@@ -406,11 +703,9 @@ export default function TasksPage() {
                       <td className={styles.tdDuration}>{fmtDuration(task.durationMin)}</td>
                       <td className={styles.tdActions}>
                         <div className={styles.actions}>
-                          {!done && (
-                            <button type="button" className={styles.actionBtn} title="Выполнено" onClick={() => void markDone(task.id)}>
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-                            </button>
-                          )}
+                          <button type="button" className={`${styles.actionBtn}${done ? ' ' + styles.actionBtnDone : ''}`} title={done ? 'Отменить выполнение' : 'Выполнено'} onClick={() => void markDone(task.id)}>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                          </button>
                           <button type="button" className={styles.actionBtn} title="Редактировать" onClick={() => openEdit(task)}>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                           </button>
@@ -427,113 +722,70 @@ export default function TasksPage() {
           )}
         </div>
 
-        {!loading && filtered.length > 0 && (
+        {!loading && (filtered.length > 0 || nextCursor) && (
           <div className={styles.tableFooter}>
-            Показано {filtered.length} из {tasks.length} задач
+            <span>Загружено {tasks.length} задач{nextCursor ? ' · есть ещё' : ''}</span>
+            {nextCursor && (
+              <button
+                type="button"
+                className={styles.loadMoreBtn}
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+              >
+                {loadingMore ? 'Загрузка...' : 'Загрузить ещё'}
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {/* ── Create / Edit Modal ── */}
-      {showModal && (
-        <div className={styles.overlay} onClick={(e) => { if (e.target === e.currentTarget) setShowModal(false); }}>
-          <div className={styles.modal}>
-            <div className={styles.modalHeader}>
-              <h2 className={styles.modalTitle}>{editingTask ? 'Редактировать задачу' : 'Новая задача'}</h2>
-              <button type="button" className={styles.modalClose} onClick={() => setShowModal(false)}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-              </button>
-            </div>
-
-            <form className={styles.form} onSubmit={(e) => void handleSubmit(e)}>
-              {formError && <div className={styles.formError}>{formError}</div>}
-
-              <div className={styles.formGroup}>
-                <label className={styles.formLabel}>Название *</label>
-                <input className={styles.formInput} type="text" value={fTitle} onChange={(e) => setFTitle(e.target.value)} placeholder="Что нужно сделать?" required autoFocus />
-              </div>
-
-              <div className={styles.formGroup}>
-                <label className={styles.formLabel}>Описание</label>
-                <textarea className={styles.formTextarea} value={fDesc} onChange={(e) => setFDesc(e.target.value)} placeholder="Детали задачи (необязательно)" rows={3} />
-              </div>
-
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Приоритет</label>
-                  <div className={styles.segmented}>
-                    {([1, 2, 3] as const).map((p) => (
-                      <button key={p} type="button" className={`${styles.segBtn}${fPriority === p ? ' ' + styles.segBtnActive : ''} ${styles[`segP${p}`]}`} onClick={() => setFPriority(p)}>
-                        {PRIORITY_META[p].label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Сложность</label>
-                  <div className={styles.segmented}>
-                    {([1, 2, 3] as const).map((c) => (
-                      <button key={c} type="button" className={`${styles.segBtn}${fComplexity === c ? ' ' + styles.segBtnActive : ''}`} onClick={() => setFComplexity(c)}>
-                        {c === 1 ? 'Лёгкая' : c === 2 ? 'Средняя' : 'Сложная'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Длительность (мин)</label>
-                  <input className={styles.formInput} type="number" min={15} step={15} value={fDuration} onChange={(e) => setFDuration(Number(e.target.value))} />
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Дедлайн</label>
-                  <input className={styles.formInput} type="date" value={fDeadline} onChange={(e) => setFDeadline(e.target.value)} />
-                </div>
-              </div>
-
-              <div className={styles.formGroup}>
-                <label className={styles.formLabel}>Желаемое начало</label>
-                <input className={styles.formInput} type="datetime-local" value={fPreferredStart} onChange={(e) => setFPreferredStart(e.target.value)} />
-              </div>
-
-              <label className={styles.checkLabel}>
-                <input type="checkbox" className={styles.checkInput} checked={fSplit} onChange={(e) => setFSplit(e.target.checked)} />
-                Разрешить разбивку на части
-              </label>
-
-              <div className={styles.formActions}>
-                <button type="button" className={styles.cancelBtn} onClick={() => setShowModal(false)}>Отмена</button>
-                <button type="submit" className={styles.saveBtn} disabled={formSaving || !fTitle.trim()}>
-                  {formSaving ? 'Сохраняем...' : editingTask ? 'Сохранить' : 'Создать'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── Delete Confirm ── */}
-      {deletingIds && (
-        <div className={styles.overlay}>
-          <div className={styles.confirmModal}>
-            <div className={styles.confirmIcon}>
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            </div>
-            <h3 className={styles.confirmTitle}>
-              {deletingIds.length === 1 ? 'Удалить задачу?' : `Удалить ${deletingIds.length} задач?`}
-            </h3>
-            <p className={styles.confirmText}>Это действие необратимо.</p>
-            <div className={styles.confirmActions}>
-              <button type="button" className={styles.cancelBtn} onClick={() => setDeletingIds(null)} disabled={deleteLoading}>Отмена</button>
-              <button type="button" className={styles.deleteBtn} onClick={() => void confirmDelete()} disabled={deleteLoading}>
-                {deleteLoading ? 'Удаляем...' : 'Удалить'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
+
+    {/* ── Modals/panels outside .page so they work on mobile too ── */}
+    {showModal && (
+      <CreateTaskModal
+        tasks={tasks}
+        allTags={allTags}
+        tagsApi={tagsApi}
+        tasksUseCase={useCase}
+        onTaskSaved={() => void load()}
+        onTagCreated={(tag) => setAllTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))}
+        onClose={() => setShowModal(false)}
+        editingTask={editingTask}
+      />
+    )}
+
+    {deletingIds && (
+      <div className={styles.overlay}>
+        <div className={styles.confirmModal}>
+          <div className={styles.confirmIcon}>
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </div>
+          <h3 className={styles.confirmTitle}>
+            {deletingIds.length === 1 ? 'Удалить задачу?' : `Удалить ${deletingIds.length} задач?`}
+          </h3>
+          <p className={styles.confirmText}>Это действие необратимо.</p>
+          <div className={styles.confirmActions}>
+            <button type="button" className={styles.cancelBtn} onClick={() => setDeletingIds(null)} disabled={deleteLoading}>Отмена</button>
+            <button type="button" className={styles.deleteBtn} onClick={() => void confirmDelete()} disabled={deleteLoading}>
+              {deleteLoading ? 'Удаляем...' : 'Удалить'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {detailTaskId && (
+      <TaskDetailPanel
+        taskId={detailTaskId}
+        useCase={useCase}
+        onClose={() => setDetailTaskId(null)}
+        onEdit={(task) => openEdit(task)}
+        onDelete={(id) => { setDetailTaskId(null); setDeletingIds([id]); }}
+        onTaskUpdated={() => void load()}
+      />
+    )}
+    </>
   );
 }
 
