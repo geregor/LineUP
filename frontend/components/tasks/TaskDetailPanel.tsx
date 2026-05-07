@@ -63,10 +63,6 @@ export default function TaskDetailPanel({ taskId, useCase, onClose, onEdit, onDe
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [removingDepId, setRemovingDepId] = useState<string | null>(null);
 
-  useEffect(() => {
-    void fetchTask();
-  }, [taskId]);
-
   async function fetchTask() {
     setLoading(true);
     try {
@@ -76,6 +72,10 @@ export default function TaskDetailPanel({ taskId, useCase, onClose, onEdit, onDe
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    void fetchTask();
+  }, [taskId]);
 
   async function handleSubtaskToggle(subtask: TaskSubtask) {
     if (!task) return;
