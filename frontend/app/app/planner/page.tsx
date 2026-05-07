@@ -224,6 +224,15 @@ function contrastTextColor(hex: string): string {
   return luminance > 0.5 ? '#111111' : '#FFFFFF';
 }
 
+
+function hexToRgba(hex: string, alpha: number): string {
+  const normalized = /^#[0-9A-Fa-f]{6}$/.test(hex) ? hex : '#6B7280';
+  const r = parseInt(normalized.slice(1, 3), 16);
+  const g = parseInt(normalized.slice(3, 5), 16);
+  const b = parseInt(normalized.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function extractRuleValue(rule: string, key: string) {
   const match = rule.split(';').find((part) => part.startsWith(`${key}=`));
   return match ? match.slice(key.length + 1) : null;
@@ -446,7 +455,8 @@ function MobilePlannerSkeleton() {
 
 function MobilePlannerView({
   timelineDay, setTimelineDay, timelineEvents, conflictTasks, conflictDetails, tasks, blocks, planMessage,
-  onAdd, onCompress, onGenerateRecommendations, onEditTask, onMarkTaskDone, onDeleteTask, onEditTimeBlock, now,
+  latestSnapshot, savingVersion, restoringVersion,
+  onAdd, onCompress, onSaveVersion, onRestoreVersion, onGenerateRecommendations, onEditTask, onMarkTaskDone, onDeleteTask, onEditTimeBlock, now,
 }: {
   timelineDay: string;
   setTimelineDay: (d: string) => void;
@@ -456,8 +466,13 @@ function MobilePlannerView({
   tasks: Task[];
   blocks: TimeBlock[];
   planMessage: string;
+  latestSnapshot: ScheduleSnapshot | null;
+  savingVersion: boolean;
+  restoringVersion: boolean;
   onAdd: () => void;
   onCompress: () => void;
+  onSaveVersion: () => void;
+  onRestoreVersion: () => void;
   onGenerateRecommendations: () => void;
   onEditTask: (taskId: string) => void;
   onMarkTaskDone: (taskId: string) => void;
@@ -515,6 +530,25 @@ function MobilePlannerView({
         </span>
       </div>
       {planMessage && <div className={styles.mobilePlannerPlanStatus}>{planMessage}</div>}
+
+      <div className={styles.mobilePlannerVersionCard}>
+        <div>
+          <strong>Версия расписания</strong>
+          <span>
+            {latestSnapshot
+              ? `${new Date(latestSnapshot.createdAt).toLocaleString('ru-RU')} · ${latestSnapshot.itemsCount} записей`
+              : 'Сохранённых версий пока нет'}
+          </span>
+        </div>
+        <div className={styles.mobilePlannerVersionActions}>
+          <button type="button" onClick={onSaveVersion} disabled={savingVersion}>
+            {savingVersion ? 'Сохраняем…' : 'Сохранить'}
+          </button>
+          <button type="button" onClick={onRestoreVersion} disabled={restoringVersion || !latestSnapshot}>
+            {restoringVersion ? 'Восстановление…' : 'Восстановить'}
+          </button>
+        </div>
+      </div>
 
       {/* Week scroller */}
       <div className={styles.mobilePlannerWeekScroller}>
@@ -710,6 +744,7 @@ export default function PlannerPage() {
   const [showCalendarSyncOffer, setShowCalendarSyncOffer] = useState(false);
   const [calendarSyncMessage, setCalendarSyncMessage] = useState('');
   const [syncingCalendar, setSyncingCalendar] = useState(false);
+  const [versionAction, setVersionAction] = useState<'save' | 'restore' | null>(null);
 
   const [allTags, setAllTags] = useState<Tag[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -1166,8 +1201,11 @@ export default function PlannerPage() {
     if (!planFrom || !planTo) return;
     try {
       setSyncing(true);
+      setVersionAction('save');
       const fromIso = new Date(`${planFrom}T00:00:00`).toISOString();
       const toIso = new Date(`${planTo}T23:59:59`).toISOString();
+      const snapshot = await scheduleUseCase.saveSnapshot('before_rebuild');
+      setSnapshots([snapshot]);
       const rebuild = await scheduleUseCase.rebuild(fromIso, toIso, scheduleMode, breakDurationMin);
       const range = await scheduleUseCase.getWeek(fromIso, toIso);
       setScheduleEntries(range.entries);
@@ -1178,7 +1216,7 @@ export default function PlannerPage() {
       setConflictDetails(rebuild.conflictDetails ?? []);
       if (rebuild.planningImpact) rememberPlanningImpact(describeScheduleMode(rebuild.strategy), rebuild.planningImpact);
       setPlanMessage(
-        `${describeScheduleMode(rebuild.strategy)}: размещено задач ${taskEntries}, учтено блоков времени ${timeBlockEntries}, всего записей ${range.entries.length}, не размещено ${rebuild.skippedTasks}, конфликты: ${conflictText}.`,
+        `Перед перестроением сохранена версия расписания: ${new Date(snapshot.createdAt).toLocaleString('ru-RU')} · ${snapshot.itemsCount} записей. ${describeScheduleMode(rebuild.strategy)}: размещено задач ${taskEntries}, учтено блоков времени ${timeBlockEntries}, всего записей ${range.entries.length}, не размещено ${rebuild.skippedTasks}, конфликты: ${conflictText}.`,
       );
       setShowCalendarSyncOffer(Boolean(calendarStatus?.connected));
       setCalendarSyncMessage('');
@@ -1186,6 +1224,7 @@ export default function PlannerPage() {
     } catch (err) {
       setPlanMessage(String(err));
     } finally {
+      setVersionAction(null);
       setSyncing(false);
     }
   }
@@ -1224,12 +1263,14 @@ export default function PlannerPage() {
   async function saveCurrentVersion() {
     try {
       setSyncing(true);
+      setVersionAction('save');
       const snapshot = await scheduleUseCase.saveSnapshot('manual_snapshot');
-      setPlanMessage(`Версия расписания сохранена: ${new Date(snapshot.createdAt).toLocaleString('ru-RU')}`);
+      setPlanMessage(`Текущая версия расписания сохранена: ${new Date(snapshot.createdAt).toLocaleString('ru-RU')} · ${snapshot.itemsCount} записей.`);
       await reload();
     } catch (err) {
       setPlanMessage(String(err));
     } finally {
+      setVersionAction(null);
       setSyncing(false);
     }
   }
@@ -1240,14 +1281,16 @@ export default function PlannerPage() {
 
     try {
       setSyncing(true);
+      setVersionAction('restore');
       const restored = await scheduleUseCase.restoreSnapshot(latestSnapshot.id);
       setPlanMessage(
-        `Восстановлена предыдущая версия расписания от ${new Date(restored.createdAt).toLocaleString('ru-RU')}`,
+        `Восстановлена сохранённая версия расписания от ${new Date(restored.createdAt).toLocaleString('ru-RU')}: ${restored.restoredEntries} записей.`,
       );
       await reload();
     } catch (err) {
       setPlanMessage(String(err));
     } finally {
+      setVersionAction(null);
       setSyncing(false);
     }
   }
@@ -1433,27 +1476,6 @@ export default function PlannerPage() {
       }
     }
 
-    for (const task of tasks) {
-      if (scheduledTaskIds.has(task.id)) continue;
-      if (!task.preferredStart) continue;
-      const start = new Date(task.preferredStart);
-      const end = new Date(start.getTime() + task.durationMin * 60000);
-      if (!intersectsDay(start, end, dayStart, dayEnd)) continue;
-      const clipped = clipToDay(start, end, dayStart, dayEnd);
-      rawEvents.push({
-        id: `task-${task.id}`,
-        sourceId: task.id,
-        scheduleEntryId: null,
-        kind: 'task',
-        source: 'manual',
-        title: task.title,
-        start: clipped.start,
-        end: clipped.end,
-        color: taskColor(task.priority, isDark),
-        meta: `приоритет ${task.priority} • ${formatDurationMinutes(task.durationMin)}`,
-      });
-    }
-
     return rawEvents.sort((left, right) => left.start.getTime() - right.start.getTime());
   }, [blocks, scheduleEntries, tasks, timelineDay, isDark]);
 
@@ -1593,8 +1615,13 @@ export default function PlannerPage() {
       tasks={tasks}
       blocks={blocks}
       planMessage={planMessage}
+      latestSnapshot={latestSnapshot}
+      savingVersion={versionAction === 'save'}
+      restoringVersion={versionAction === 'restore'}
       onAdd={() => setShowCreateModal(true)}
       onCompress={() => void runAutoPlan()}
+      onSaveVersion={() => void saveCurrentVersion()}
+      onRestoreVersion={() => void restoreLatestVersion()}
       onGenerateRecommendations={() => void generateConflictRecommendations()}
       onEditTask={(taskId) => void beginEditTask(taskId)}
       onMarkTaskDone={(taskId) => void markTaskDone(taskId)}
@@ -1648,11 +1675,11 @@ export default function PlannerPage() {
               Сохранить версию
             </button>
             <button type="button" className={styles.secBtn} onClick={() => void restoreLatestVersion()} disabled={!latestSnapshot}>
-              Восстановить предыдущую версию
+              Восстановить последнюю сохранённую версию расписания
             </button>
             {latestSnapshot && (
               <span className={styles.snapshotChip}>
-                Последняя версия: {new Date(latestSnapshot.createdAt).toLocaleString('ru-RU')} · {latestSnapshot.itemsCount} элементов
+                Последняя сохранённая версия расписания: {new Date(latestSnapshot.createdAt).toLocaleString('ru-RU')} · {latestSnapshot.itemsCount} записей
               </span>
             )}
           </div>
@@ -1813,8 +1840,18 @@ export default function PlannerPage() {
                             style={{
                               top: `${(visualTopMinutes / 1440) * 100}%`,
                               height: `${(visualHeightMinutes / 1440) * 100}%`,
-                              background: isGoogleCalendarEvent(event) ? 'var(--surface)' : event.color,
-                              color: isGoogleCalendarEvent(event) ? 'var(--text)' : contrastTextColor(event.color),
+                              background: isGoogleCalendarEvent(event)
+                                ? 'var(--surface)'
+                                : event.kind === 'timeBlock'
+                                  ? hexToRgba(event.color, isDark ? 0.18 : 0.2)
+                                  : event.color,
+                              color: isGoogleCalendarEvent(event)
+                                ? 'var(--text)'
+                                : event.kind === 'timeBlock'
+                                  ? 'var(--text)'
+                                  : contrastTextColor(event.color),
+                              borderColor: event.kind === 'timeBlock' ? event.color : undefined,
+                              borderLeftColor: event.kind === 'timeBlock' ? event.color : undefined,
                             }}
                             onClick={() => setSelectedItem({ kind: event.kind, sourceId: event.sourceId })}
                           >

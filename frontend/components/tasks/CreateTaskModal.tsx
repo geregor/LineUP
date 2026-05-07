@@ -273,11 +273,8 @@ export default function CreateTaskModal({
     setTaskSaving(true);
     setTaskError(null);
     try {
-      const payload = {
+      const commonPayload = {
         title: fTitle.trim(),
-        description: fDesc.trim() || undefined,
-        deadline: fDeadline ? new Date(`${fDeadline}T23:59:59`).toISOString() : undefined,
-        preferredStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : undefined,
         durationMin: fDuration,
         priority: fPriority,
         complexity: fComplexity,
@@ -285,9 +282,22 @@ export default function CreateTaskModal({
         repeatRule: resolveRepeatRule(),
         tagIds: fTagIds,
       };
+
       if (editingTask) {
+        const payload = {
+          ...commonPayload,
+          description: fDesc.trim() || null,
+          deadline: fDeadline ? new Date(`${fDeadline}T23:59:59`).toISOString() : null,
+          preferredStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : null,
+        };
         await tasksUseCase.update(editingTask.id, payload);
       } else {
+        const payload = {
+          ...commonPayload,
+          description: fDesc.trim() || undefined,
+          deadline: fDeadline ? new Date(`${fDeadline}T23:59:59`).toISOString() : undefined,
+          preferredStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : undefined,
+        };
         await tasksUseCase.create({ ...payload, parentId: fParentId || null });
       }
       onTaskSaved();

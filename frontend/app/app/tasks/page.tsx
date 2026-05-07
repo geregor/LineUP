@@ -196,6 +196,12 @@ function MobileTasksView({
 
   if (loading && tasks.length === 0) return <MobileTasksSkeleton />;
 
+  const completionPercent = stats.total > 0 ? Math.round((stats.done / stats.total) * 100) : 0;
+  const scheduledCount = tasks.filter((task) => task.status === 'scheduled').length;
+  const nextDeadline = tasks
+    .filter((task) => task.deadline && task.status !== 'done')
+    .sort((a, b) => new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime())[0]?.deadline;
+
   const pills = [
     { value: 0 as const, label: 'Все', count: stats.total, dot: null },
     { value: 3 as const, label: 'Высокий', count: tasks.filter(t => t.priority === 3).length, dot: 'var(--error)' },
@@ -245,6 +251,24 @@ function MobileTasksView({
           )}
         </div>
       )}
+
+      <section className={styles.mobileSummaryCard}>
+        <div className={styles.mobileSummaryTop}>
+          <div>
+            <span className={styles.mobileSummaryKicker}>Задачи в работе</span>
+            <strong>{stats.active} активн.</strong>
+          </div>
+          <div className={styles.mobileSummaryPercent}>{completionPercent}%</div>
+        </div>
+        <div className={styles.mobileSummaryProgress}>
+          <span style={{ width: `${completionPercent}%` }} />
+        </div>
+        <div className={styles.mobileSummaryStats}>
+          <span><b>{scheduledCount}</b> в плане</span>
+          <span><b>{stats.overdue}</b> просрочено</span>
+          <span><b>{nextDeadline ? new Date(nextDeadline).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) : '—'}</b> дедлайн</span>
+        </div>
+      </section>
 
       {/* Priority pills */}
       <div className={styles.mobilePillsRow}>

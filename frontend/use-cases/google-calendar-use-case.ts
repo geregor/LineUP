@@ -19,6 +19,10 @@ export class GoogleCalendarUseCase {
     return this.googleCalendarApi.syncCalendar();
   }
 
+  importTasks() {
+    return this.googleCalendarApi.importTasks();
+  }
+
   clearCalendar() {
     return this.googleCalendarApi.clearCalendar();
   }

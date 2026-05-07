@@ -7,7 +7,7 @@ import { useApiFactory } from '@/hooks/use-api-factory';
 import { ScheduleUseCase } from '@/use-cases/schedule-use-case';
 import { GoogleCalendarUseCase } from '@/use-cases/google-calendar-use-case';
 import { RecommendationsUseCase } from '@/use-cases/recommendations-use-case';
-import { GoogleCalendarStatus, Recommendation, ScheduleEntry, ScheduleSnapshot, Task, User, WeeklyAnalytics } from '@/types/api';
+import { GoogleCalendarStatus, Recommendation, ScheduleEntry, ScheduleSnapshot, Task, TimeBlock, User, WeeklyAnalytics } from '@/types/api';
 import { Sk } from '@/components/ui/Skeleton';
 import styles from './page.module.scss';
 
@@ -149,12 +149,14 @@ function todayLabel() {
 
 function MobileDashboard({
   weekDays, todayIdx, dayLoads, tasks, entries, recommendations, calendarStatus, snapshotsCount,
+  timeBlocks,
   onRebuild, onSaveSnapshot, onRestoreSnapshot, onSyncCalendar,
   rebuilding, savingSnapshot, restoringSnapshot, syncingCalendar, rebuildMsg, userName,
 }: {
   weekDays: Date[]; todayIdx: number;
   dayLoads: { loadIndex: number }[];
   tasks: Task[]; entries: ScheduleEntry[];
+  timeBlocks: TimeBlock[];
   recommendations: Recommendation[];
   calendarStatus: GoogleCalendarStatus | null;
   snapshotsCount: number;
@@ -196,7 +198,9 @@ function MobileDashboard({
   const unplacedTasks = tasks.filter((t) => t.status === 'pending' && t.scheduledMinutes === 0);
   const currentState = currentOrNextEntry(entries, new Date());
   const taskById = new Map(tasks.map((task) => [task.id, task]));
+  const timeBlockById = new Map(timeBlocks.map((block) => [block.id, block]));
   const currentTask = currentState?.entry.taskId ? taskById.get(currentState.entry.taskId) : null;
+  const currentTimeBlock = currentState?.entry.timeBlockId ? timeBlockById.get(currentState.entry.timeBlockId) : null;
   const activeRecommendations = recommendations.filter((r) => !r.isApplied).slice(0, 2);
 
   // Approximate free minutes today: 8h workday minus busy entries
@@ -227,7 +231,7 @@ function MobileDashboard({
 
         <div className={styles.mobileNowCard}>
           <span className={styles.mobileNowLabel}>{currentState?.kind === 'current' ? 'Сейчас' : 'Дальше'}</span>
-          <strong>{currentTask?.title ?? (currentState ? 'Блок времени' : 'Свободное окно')}</strong>
+          <strong>{currentTask?.title ?? currentTimeBlock?.title ?? (currentState ? 'Блок времени' : 'Свободное окно')}</strong>
           <span>
             {currentState
               ? `${fmtTime(currentState.entry.startTime)}-${fmtTime(currentState.entry.endTime)}`
@@ -404,8 +408,10 @@ function MobileDashboard({
         <div className={styles.mobileScheduleList}>
           {todayEntries.slice(0, 6).map((e) => {
             const dur = Math.round((new Date(e.endTime).getTime() - new Date(e.startTime).getTime()) / 60000);
+            const isTimeBlock = e.entryType === 'time_block';
+            const timeBlockTitle = e.timeBlockId ? timeBlockById.get(e.timeBlockId)?.title : null;
             return (
-              <div key={e.id} className={styles.mobileScheduleItem}
+              <div key={e.id} className={`${styles.mobileScheduleItem}${isTimeBlock ? ' ' + styles.mobileScheduleBlock : ''}`}
                 style={{ borderLeftColor: ENTRY_TYPE_COLOR[e.entryType] ?? 'var(--primary)' }}>
                 <div className={styles.mobileScheduleTime}>
                   <div className={styles.mobileScheduleTimeText}>{fmtTime(e.startTime)}</div>
@@ -413,7 +419,7 @@ function MobileDashboard({
                 </div>
                 <div>
                   <div className={styles.mobileScheduleTitle}>
-                    {e.entryType === 'task' ? 'Задача' : e.entryType === 'time_block' ? 'Блок' : 'Буфер'}
+                    {e.entryType === 'task' ? 'Задача' : e.entryType === 'time_block' ? (timeBlockTitle ?? 'Блок времени') : 'Буфер'}
                   </div>
                   <div className={styles.mobileScheduleType}>
                     {fmtTime(e.startTime)}–{fmtTime(e.endTime)}
@@ -455,7 +461,7 @@ function MobileDashboard({
 
 export default function DashboardPage() {
   const authorized = useAuthGuard();
-  const { authApi, scheduleApi, analyticsApi, tasksApi, recommendationsApi, googleCalendarApi } = useApiFactory();
+  const { authApi, scheduleApi, analyticsApi, tasksApi, timeBlocksApi, recommendationsApi, googleCalendarApi } = useApiFactory();
   const useCase = useMemo(() => new ScheduleUseCase(scheduleApi), [scheduleApi]);
   const recommendationsUseCase = useMemo(() => new RecommendationsUseCase(recommendationsApi), [recommendationsApi]);
   const googleCalendarUseCase = useMemo(() => new GoogleCalendarUseCase(googleCalendarApi), [googleCalendarApi]);
@@ -463,6 +469,7 @@ export default function DashboardPage() {
   const [entries, setEntries] = useState<ScheduleEntry[]>([]);
   const [analytics, setAnalytics] = useState<WeeklyAnalytics | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [timeBlocks, setTimeBlocks] = useState<TimeBlock[]>([]);
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [user, setUser] = useState<User | null>(null);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
@@ -492,24 +499,27 @@ export default function DashboardPage() {
       useCase.getWeek(from, to).then((r) => setEntries(r.entries)).catch(() => null),
       analyticsApi.getWeeklySummary(from, to).then(setAnalytics).catch(() => null),
       tasksApi.list({ limit: 100 }).then((r) => setTasks(r.items)).catch(() => null),
+      timeBlocksApi.list().then((r) => setTimeBlocks(r.items)).catch(() => null),
       recommendationsUseCase.list(from, to).then((r) => setRecommendations(r.items)).catch(() => null),
       authApi.me().then(setUser).catch(() => null),
       googleCalendarUseCase.status().then(setCalendarStatus).catch(() => null),
       useCase.listSnapshots().then((r) => setSnapshots(r.items)).catch(() => null),
     ]).finally(() => setLoading(false));
-  }, [authorized, from, to, useCase, analyticsApi, tasksApi, recommendationsUseCase, googleCalendarUseCase, authApi]);
+  }, [authorized, from, to, useCase, analyticsApi, tasksApi, timeBlocksApi, recommendationsUseCase, googleCalendarUseCase, authApi]);
 
   async function refreshDashboard() {
-    const [scheduleResult, analyticsResult, tasksResult, recsResult, snapshotsResult] = await Promise.allSettled([
+    const [scheduleResult, analyticsResult, tasksResult, timeBlocksResult, recsResult, snapshotsResult] = await Promise.allSettled([
       useCase.getWeek(from, to),
       analyticsApi.getWeeklySummary(from, to),
       tasksApi.list({ limit: 100 }),
+      timeBlocksApi.list(),
       recommendationsUseCase.list(from, to),
       useCase.listSnapshots(),
     ]);
     if (scheduleResult.status === 'fulfilled') setEntries(scheduleResult.value.entries);
     if (analyticsResult.status === 'fulfilled') setAnalytics(analyticsResult.value);
     if (tasksResult.status === 'fulfilled') setTasks(tasksResult.value.items);
+    if (timeBlocksResult.status === 'fulfilled') setTimeBlocks(timeBlocksResult.value.items);
     if (recsResult.status === 'fulfilled') setRecommendations(recsResult.value.items);
     if (snapshotsResult.status === 'fulfilled') setSnapshots(snapshotsResult.value.items);
   }
@@ -618,6 +628,7 @@ export default function DashboardPage() {
     dayLoads,
     tasks,
     entries,
+    timeBlocks,
     recommendations,
     calendarStatus,
     snapshotsCount: snapshots.length,

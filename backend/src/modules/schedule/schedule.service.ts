@@ -299,6 +299,7 @@ export class ScheduleService {
     });
 
     const workHours = this.resolveWorkHours(user);
+    const workHourWindows = workHours ? this.buildWorkHourWindows(from, to, workHours) : null;
     const availabilityWindows = this.buildAvailabilityWindows(expandedBlocks, from, to, workHours);
     const scheduledEntries: Prisma.ScheduleEntryCreateManyInput[] = [];
     const taskPlacements: Interval[] = [];
@@ -334,6 +335,12 @@ export class ScheduleService {
         const taskFrom = depEndTimes.length > 0
           ? new Date(Math.max(...depEndTimes.map((d) => d.getTime()), from.getTime()))
           : from;
+
+        if (workHourWindows && this.hasPreferredStartOutsideWorkHours(task, workHourWindows, from, to)) {
+          conflicts.push(task.title);
+          conflictDetails.push(this.buildOutsideWorkHoursConflict(task, workHourWindows));
+          continue;
+        }
 
         const placement = this.findPlacement(task, availabilityWindows, taskPlacements, taskFrom, to, strategy, breakDurationMin);
 
@@ -380,6 +387,9 @@ export class ScheduleService {
       seenTaskIds.add(entry.taskId);
       return true;
     });
+    const scheduledTaskIds = new Set(uniqueTaskEntries.map((entry) => entry.taskId!).filter(Boolean));
+    const candidateTaskIds = [...new Set(taskCandidates.map((task) => task.id))];
+    const unscheduledCandidateTaskIds = candidateTaskIds.filter((taskId) => !scheduledTaskIds.has(taskId));
 
     await this.prisma.$transaction([
       this.prisma.scheduleEntry.deleteMany({
@@ -390,6 +400,21 @@ export class ScheduleService {
       }),
       ...(timeBlockEntries.length > 0 ? [this.prisma.scheduleEntry.createMany({ data: timeBlockEntries })] : []),
       ...(scheduledEntries.length > 0 ? [this.prisma.scheduleEntry.createMany({ data: scheduledEntries })] : []),
+      ...(unscheduledCandidateTaskIds.length > 0
+        ? [
+            this.prisma.task.updateMany({
+              where: {
+                userId,
+                id: { in: unscheduledCandidateTaskIds },
+                status: TaskStatus.scheduled,
+              },
+              data: {
+                status: TaskStatus.pending,
+                scheduledMinutes: 0,
+              },
+            }),
+          ]
+        : []),
       ...uniqueTaskEntries.map((entry) =>
         this.prisma.task.update({
           where: { id: entry.taskId! },
@@ -811,6 +836,48 @@ export class ScheduleService {
     }
 
     return null;
+  }
+
+  private hasPreferredStartOutsideWorkHours(
+    task: TaskCandidate,
+    workHourWindows: Interval[],
+    from: Date,
+    to: Date,
+  ) {
+    if (!task.preferredStart) return false;
+    if (task.preferredStart < from || task.preferredStart >= to) return false;
+    return !this.isPointInsideIntervals(task.preferredStart, workHourWindows);
+  }
+
+  private isPointInsideIntervals(date: Date, intervals: Interval[]) {
+    return intervals.some((interval) => date >= interval.start && date < interval.end);
+  }
+
+  private buildOutsideWorkHoursConflict(task: TaskCandidate, workHourWindows: Interval[]): ScheduleConflictDetail {
+    const nearestWindow = this.findNearestInterval(task.preferredStart!, workHourWindows);
+    return this.conflictDetail(
+      task,
+      'OUTSIDE_WORK_HOURS',
+      nearestWindow
+        ? `Желаемое начало ${this.formatRuDateTime(task.preferredStart!)} находится вне рабочих часов. Ближайшее рабочее окно: ${this.formatRuDateTime(nearestWindow.start)} - ${this.formatRuDateTime(nearestWindow.end)}.`
+        : `Желаемое начало ${this.formatRuDateTime(task.preferredStart!)} находится вне рабочих часов, а в выбранном периоде нет доступных рабочих окон.`,
+      ['Изменить желаемое начало', 'Расширить рабочие часы в профиле', 'Убрать желаемое начало у задачи'],
+    );
+  }
+
+  private findNearestInterval(date: Date, intervals: Interval[]) {
+    if (intervals.length === 0) return null;
+    return intervals.reduce((nearest, interval) => {
+      const nearestDistance = Math.min(
+        Math.abs(date.getTime() - nearest.start.getTime()),
+        Math.abs(date.getTime() - nearest.end.getTime()),
+      );
+      const currentDistance = Math.min(
+        Math.abs(date.getTime() - interval.start.getTime()),
+        Math.abs(date.getTime() - interval.end.getTime()),
+      );
+      return currentDistance < nearestDistance ? interval : nearest;
+    }, intervals[0]);
   }
 
   private buildDependencyConflict(

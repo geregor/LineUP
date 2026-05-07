@@ -8,6 +8,10 @@ export class NotificationsApi {
     return this.client.post<SuccessResponse>('/notifications/test', {});
   }
 
+  sendPushTest() {
+    return this.client.post<SuccessResponse & { sent: number }>('/notifications/test-push', {});
+  }
+
   list() {
     return this.client.get<NotificationListResponse>('/notifications');
   }

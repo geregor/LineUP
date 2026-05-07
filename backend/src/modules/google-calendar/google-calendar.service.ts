@@ -1,7 +1,7 @@
 import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { EntryType, Prisma } from '@prisma/client';
+import { EntryType, Prisma, TaskStatus } from '@prisma/client';
 import { OAuth2Client } from 'google-auth-library';
 import { randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
@@ -35,6 +35,31 @@ type SyncItem = {
   timeZone: string;
   recurrence?: string[];
   colorId?: string;
+};
+
+type GoogleCalendarEvent = {
+  id: string;
+  summary?: string;
+  description?: string;
+  status?: string;
+  start?: { dateTime?: string; date?: string; timeZone?: string };
+  end?: { dateTime?: string; date?: string; timeZone?: string };
+};
+
+type GoogleEventsListResponse = {
+  items?: GoogleCalendarEvent[];
+  nextPageToken?: string;
+};
+
+type ImportGoogleTasksResult = {
+  imported: number;
+  updated: number;
+  skipped: number;
+  skippedLineupEvents: number;
+  skippedAllDay: number;
+  completedPast: number;
+  futureConflicts: number;
+  syncedAt: string;
 };
 
 @Injectable()
@@ -257,7 +282,9 @@ export class GoogleCalendarService {
 
     const accessToken = await this.ensureAccessToken(userId);
     const calendarId = integration.calendarId;
-    const links = await this.prisma.googleCalendarEventLink.findMany({ where: { userId } });
+    const links = await this.prisma.googleCalendarEventLink.findMany({
+      where: { userId, sourceType: 'schedule_entry' },
+    });
 
     let deleted = 0;
     for (const link of links) {
@@ -271,7 +298,7 @@ export class GoogleCalendarService {
       }
     }
 
-    await this.prisma.googleCalendarEventLink.deleteMany({ where: { userId } });
+    await this.prisma.googleCalendarEventLink.deleteMany({ where: { userId, sourceType: 'schedule_entry' } });
     await this.prisma.googleIntegration.update({ where: { userId }, data: { lastSyncedAt: new Date() } });
 
     this.logger.log(`[Clear] Deleted ${deleted} events from Google Calendar for user ${userId}`);
@@ -294,7 +321,7 @@ export class GoogleCalendarService {
         include: { task: true },
         orderBy: { startTime: 'asc' },
       }),
-      this.prisma.googleCalendarEventLink.findMany({ where: { userId } }),
+      this.prisma.googleCalendarEventLink.findMany({ where: { userId, sourceType: 'schedule_entry' } }),
     ]);
 
     const timeZone = user?.timezone ?? 'Europe/Moscow';
@@ -400,6 +427,151 @@ export class GoogleCalendarService {
     };
   }
 
+  async importGoogleTasks(userId: string): Promise<ImportGoogleTasksResult> {
+    const integration = await this.prisma.googleIntegration.findUnique({ where: { userId } });
+    if (!integration || !integration.isCalendarConnected) {
+      throw new ApiError('VALIDATION_ERROR', 'Google Calendar is not connected');
+    }
+
+    const accessToken = await this.ensureAccessToken(userId);
+    const calendarId = integration.calendarId;
+    const now = new Date();
+    const events = await this.listGoogleEvents(accessToken, calendarId);
+
+    const [user, existingLinks] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          timezone: true,
+          preferredDayStart: true,
+          preferredDayEnd: true,
+        },
+      }),
+      this.prisma.googleCalendarEventLink.findMany({ where: { userId } }),
+    ]);
+
+    const linksByGoogleEventId = new Map(existingLinks.map((link) => [link.googleEventId, link]));
+    let imported = 0;
+    let updated = 0;
+    let skipped = 0;
+    let skippedLineupEvents = 0;
+    let skippedAllDay = 0;
+    let completedPast = 0;
+    let futureConflicts = 0;
+
+    for (const event of events) {
+      if (!event.id || event.status === 'cancelled') {
+        skipped += 1;
+        continue;
+      }
+
+      const existingLink = linksByGoogleEventId.get(event.id);
+      if (existingLink && existingLink.sourceType !== 'google_imported_task') {
+        skippedLineupEvents += 1;
+        continue;
+      }
+
+      const startRaw = event.start?.dateTime;
+      const endRaw = event.end?.dateTime;
+      if (!startRaw || !endRaw) {
+        skippedAllDay += 1;
+        continue;
+      }
+
+      const start = new Date(startRaw);
+      const end = new Date(endRaw);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+        skipped += 1;
+        continue;
+      }
+
+      const isPast = end < now;
+      const durationMin = Math.max(15, Math.round((end.getTime() - start.getTime()) / 60000));
+      const title = event.summary?.trim() || 'Событие Google Calendar';
+      const importedDescription = [
+        event.description?.trim() ?? '',
+        'Импортировано из Google Calendar.',
+        `Google event id: ${event.id}`,
+      ].filter(Boolean).join('\n');
+      const outsideWorkHours = !isPast && this.isOutsidePreferredWorkHours(start, user);
+
+      const taskData: Prisma.TaskUncheckedCreateInput = {
+        id: randomUUID(),
+        userId,
+        title,
+        description: importedDescription,
+        preferredStart: start,
+        deadline: end,
+        durationMin,
+        priority: 2,
+        complexity: 2,
+        status: isPast ? TaskStatus.done : TaskStatus.pending,
+        completedAt: isPast ? end : null,
+        isSplitAllowed: false,
+        scheduledMinutes: 0,
+      };
+
+      if (existingLink?.sourceId) {
+        const updateResult = await this.prisma.task.updateMany({
+          where: { id: existingLink.sourceId, userId },
+          data: {
+            title,
+            description: importedDescription,
+            preferredStart: start,
+            deadline: end,
+            durationMin,
+            status: isPast ? TaskStatus.done : TaskStatus.pending,
+            completedAt: isPast ? end : null,
+          },
+        });
+        if (updateResult.count > 0) {
+          await this.prisma.googleCalendarEventLink.update({
+            where: { id: existingLink.id },
+            data: { lastSyncedAt: now, calendarId },
+          });
+          updated += 1;
+        } else {
+          const task = await this.prisma.task.create({ data: taskData });
+          await this.prisma.googleCalendarEventLink.update({
+            where: { id: existingLink.id },
+            data: { sourceId: task.id, lastSyncedAt: now, calendarId },
+          });
+          imported += 1;
+        }
+      } else {
+        const task = await this.prisma.task.create({ data: taskData });
+        await this.prisma.googleCalendarEventLink.create({
+          data: {
+            id: randomUUID(),
+            userId,
+            sourceType: 'google_imported_task',
+            sourceId: task.id,
+            googleEventId: event.id,
+            calendarId,
+            lastSyncedAt: now,
+          },
+        });
+        imported += 1;
+      }
+
+      if (isPast) completedPast += 1;
+      if (outsideWorkHours) futureConflicts += 1;
+    }
+
+    await this.prisma.googleIntegration.update({ where: { userId }, data: { lastSyncedAt: now } });
+
+    return {
+      imported,
+      updated,
+      skipped,
+      skippedLineupEvents,
+      skippedAllDay,
+      completedPast,
+      futureConflicts,
+      syncedAt: now.toISOString(),
+    };
+  }
+
   private async upsertIntegration(
     userId: string,
     googleUser: GoogleUserInfo,
@@ -494,6 +666,69 @@ export class GoogleCalendarService {
     }
 
     return (await response.json()) as T;
+  }
+
+  private async listGoogleEvents(accessToken: string, calendarId: string) {
+    const events: GoogleCalendarEvent[] = [];
+    let pageToken: string | undefined;
+
+    do {
+      const params = new URLSearchParams({
+        singleEvents: 'true',
+        orderBy: 'startTime',
+        maxResults: '2500',
+        timeMin: new Date(Date.UTC(2000, 0, 1, 0, 0, 0, 0)).toISOString(),
+        timeMax: new Date(Date.UTC(2100, 0, 1, 0, 0, 0, 0)).toISOString(),
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+
+      const response = await this.googleRequest<GoogleEventsListResponse>(
+        accessToken,
+        `/calendars/${encodeURIComponent(calendarId)}/events?${params.toString()}`,
+        { method: 'GET' },
+      );
+
+      events.push(...(response.items ?? []));
+      pageToken = response.nextPageToken;
+    } while (pageToken);
+
+    return events;
+  }
+
+  private isOutsidePreferredWorkHours(
+    start: Date,
+    user: { timezone: string | null; preferredDayStart: Date | null; preferredDayEnd: Date | null } | null,
+  ) {
+    if (!user?.preferredDayStart || !user.preferredDayEnd) return false;
+    const startTotal = user.preferredDayStart.getUTCHours() * 60 + user.preferredDayStart.getUTCMinutes();
+    const endTotal = user.preferredDayEnd.getUTCHours() * 60 + user.preferredDayEnd.getUTCMinutes();
+    if (endTotal <= startTotal) return false;
+
+    const zoned = this.getZonedDateTimeParts(start, user.timezone || 'Europe/Moscow');
+    const eventTotal = zoned.hour * 60 + zoned.minute;
+    return eventTotal < startTotal || eventTotal >= endTotal;
+  }
+
+  private getZonedDateTimeParts(date: Date, timeZone: string) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+
+    return {
+      year: Number(parts.find((part) => part.type === 'year')?.value),
+      month: Number(parts.find((part) => part.type === 'month')?.value),
+      day: Number(parts.find((part) => part.type === 'day')?.value),
+      hour: Number(parts.find((part) => part.type === 'hour')?.value),
+      minute: Number(parts.find((part) => part.type === 'minute')?.value),
+      second: Number(parts.find((part) => part.type === 'second')?.value),
+    };
   }
 
   private toGoogleEventBody(item: SyncItem) {

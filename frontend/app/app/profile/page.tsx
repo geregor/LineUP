@@ -82,6 +82,7 @@ export default function ProfilePage() {
   } | null>(null);
   const [calendarMessage, setCalendarMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [syncLoading, setSyncLoading] = useState(false);
+  const [importLoading, setImportLoading] = useState(false);
   const [clearLoading, setClearLoading] = useState(false);
   const [showDisconnectModal, setShowDisconnectModal] = useState(false);
   const [disconnectDeleteEvents, setDisconnectDeleteEvents] = useState(false);
@@ -123,6 +124,7 @@ export default function ProfilePage() {
   const [pushPermission, setPushPermission] = useState<NotificationPermission>('default');
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
+  const [pushTestLoading, setPushTestLoading] = useState(false);
   const [pushMessage, setPushMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   useEffect(() => {
@@ -226,6 +228,23 @@ export default function ProfilePage() {
       setCalendarMessage({ text: getReadableApiError(error, 'Не удалось выполнить синхронизацию.'), type: 'error' });
     } finally {
       setSyncLoading(false);
+    }
+  }
+
+  async function importGoogleTasks() {
+    setImportLoading(true);
+    setCalendarMessage(null);
+    try {
+      const result = await googleCalendar.importTasks();
+      setCalendarMessage({
+        text: `Импорт завершён: новых задач ${result.imported}, обновлено ${result.updated}, закрыто прошлых ${result.completedPast}, конфликтных будущих ${result.futureConflicts}.`,
+        type: 'success',
+      });
+      setCalendarStatus(await googleCalendar.status());
+    } catch (error) {
+      setCalendarMessage({ text: getReadableApiError(error, 'Не удалось импортировать события Google Calendar.'), type: 'error' });
+    } finally {
+      setImportLoading(false);
     }
   }
 
@@ -376,6 +395,34 @@ export default function ProfilePage() {
     }
   }
 
+  async function sendTestPushNotification() {
+    setPushTestLoading(true);
+    setPushMessage(null);
+    try {
+      if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) {
+        setPushMessage({ text: 'Push-уведомления не поддерживаются вашим браузером.', type: 'error' });
+        return;
+      }
+      if (Notification.permission !== 'granted') {
+        setPushMessage({ text: 'Сначала разрешите push-уведомления в браузере.', type: 'error' });
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub || !pushSubscribed) {
+        setPushMessage({ text: 'Сначала включите push-уведомления для этого браузера.', type: 'error' });
+        return;
+      }
+
+      const result = await notificationsApi.sendPushTest();
+      setPushMessage({ text: `Тестовое push-уведомление отправлено (${result.sent}).`, type: 'success' });
+    } catch (error) {
+      setPushMessage({ text: getReadableApiError(error, 'Не удалось отправить тестовое push-уведомление.'), type: 'error' });
+    } finally {
+      setPushTestLoading(false);
+    }
+  }
+
   if (!authorized || !user) return <ProfileSkeleton />;
 
   return (
@@ -494,27 +541,35 @@ export default function ProfilePage() {
               </div>
 
               {/* Sync status */}
-              <div className={`${styles.syncStatus} ${syncLoading ? styles.syncStatusActive : ''}`}>
-                {syncLoading ? (
+              <div className={`${styles.syncStatus} ${syncLoading || importLoading ? styles.syncStatusActive : ''}`}>
+                {syncLoading || importLoading ? (
                   <IconSpinner size={16} />
                 ) : (
                   <span className={styles.syncDot} />
                 )}
                 <div className={styles.syncText}>
-                  <div className={styles.syncLabel}>{syncLoading ? 'Синхронизация…' : 'Синхронизировано'}</div>
+                  <div className={styles.syncLabel}>
+                    {importLoading ? 'Импортируем…' : syncLoading ? 'Синхронизация…' : 'Синхронизировано'}
+                  </div>
                   <div className={styles.syncSub}>
-                    {syncLoading
-                      ? 'Обновляем события из Google Calendar'
+                    {importLoading
+                      ? 'Загружаем события Google Calendar в задачи LineUP'
+                      : syncLoading
+                        ? 'Отправляем задачи LineUP в Google Calendar'
                       : `Последняя синхронизация: ${formatSyncTime(calendarStatus.lastSyncedAt)}`}
                   </div>
                 </div>
-                {!syncLoading && (
+                {!syncLoading && !importLoading && (
                   <>
-                    <button type="button" className={styles.secondaryBtn} onClick={syncGoogleCalendar} disabled={clearLoading}>
+                    <button type="button" className={styles.secondaryBtn} onClick={syncGoogleCalendar} disabled={clearLoading || importLoading}>
                       <IconRefreshCw size={14} />
-                      Обновить
+                      В Google
                     </button>
-                    <button type="button" className={styles.outlineBtn} onClick={clearGoogleCalendar} disabled={clearLoading || syncLoading} title="Удалить все события LineUP из Google Calendar">
+                    <button type="button" className={styles.secondaryBtn} onClick={importGoogleTasks} disabled={clearLoading || syncLoading}>
+                      <IconRefreshCw size={14} />
+                      Из Google
+                    </button>
+                    <button type="button" className={styles.outlineBtn} onClick={clearGoogleCalendar} disabled={clearLoading || syncLoading || importLoading} title="Удалить все события LineUP из Google Calendar">
                       {clearLoading ? 'Очищаем…' : 'Очистить'}
                     </button>
                   </>
@@ -735,6 +790,14 @@ export default function ProfilePage() {
                 ) : pushSubscribed ? (
                   <>
                     <span className={styles.pushBadgeOn}>✓ Включены</span>
+                    <button
+                      type="button"
+                      className={styles.testBtn}
+                      disabled={pushTestLoading || pushLoading}
+                      onClick={() => void sendTestPushNotification()}
+                    >
+                      {pushTestLoading ? 'Отправляем…' : 'Тест push'}
+                    </button>
                     <button type="button" className={styles.outlineBtn} disabled={pushLoading} onClick={() => void disablePush()}>
                       {pushLoading ? 'Отключаем…' : 'Отключить'}
                     </button>

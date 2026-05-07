@@ -149,6 +149,51 @@ describe('ScheduleService', () => {
     }));
   });
 
+  it('rebuild() treats preferredStart outside work hours as conflict', async () => {
+    prisma.task.findMany.mockResolvedValueOnce([
+      buildTask({
+        title: 'Outside work',
+        status: TaskStatus.scheduled,
+        preferredStart: new Date('2026-05-07T17:45:00Z'),
+        durationMin: 60,
+      }),
+    ]);
+    prisma.timeBlock.findMany.mockResolvedValueOnce([]);
+    prisma.user.findUnique
+      .mockResolvedValueOnce({
+        timezone: 'Europe/Moscow',
+        preferredDayStart: new Date(Date.UTC(1970, 0, 1, 9, 0, 0)),
+        preferredDayEnd: new Date(Date.UTC(1970, 0, 1, 20, 0, 0)),
+      })
+      .mockResolvedValueOnce(null);
+    prisma.scheduleEntry.deleteMany.mockResolvedValueOnce({ count: 0 });
+
+    const result = await service.rebuild(
+      'user-1',
+      new Date('2026-05-07T00:00:00Z'),
+      new Date('2026-05-08T00:00:00Z'),
+      false,
+    );
+
+    expect(result.conflicts).toEqual(['Outside work']);
+    expect(result.conflictDetails[0]).toMatchObject({
+      taskTitle: 'Outside work',
+      reasonCode: 'OUTSIDE_WORK_HOURS',
+    });
+    expect(prisma.scheduleEntry.createMany).not.toHaveBeenCalled();
+    expect(prisma.task.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        id: { in: ['task-1'] },
+        status: TaskStatus.scheduled,
+      },
+      data: {
+        status: TaskStatus.pending,
+        scheduledMinutes: 0,
+      },
+    });
+  });
+
   it('rebuild() with task longer than free slots puts task into conflicts', async () => {
     prisma.task.findMany.mockResolvedValueOnce([buildTask({ title: 'Too long', durationMin: 120 })]);
     prisma.timeBlock.findMany.mockResolvedValueOnce([

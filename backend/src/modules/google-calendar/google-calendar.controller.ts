@@ -5,7 +5,12 @@ import { JwtAuthGuard } from '../auth/jwt.guard';
 import { ApiError } from '../common/errors';
 import { SuccessResponseDto } from '../common/dto/success-response.dto';
 import { GoogleCalendarService } from './google-calendar.service';
-import { GoogleCalendarConnectUrlDto, GoogleCalendarStatusDto, GoogleCalendarSyncDto } from './dto/google-calendar-response.dto';
+import {
+  GoogleCalendarConnectUrlDto,
+  GoogleCalendarImportDto,
+  GoogleCalendarStatusDto,
+  GoogleCalendarSyncDto,
+} from './dto/google-calendar-response.dto';
 import { GoogleConnectUrlQueryDto } from './dto/google-connect-url-query.dto';
 
 type AuthedRequest = Request & { user?: { userId: string; email: string } };
@@ -92,6 +97,17 @@ export class GoogleCalendarController {
     const userId = req.user?.userId;
     if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
     return this.googleCalendar.syncCalendar(userId);
+  }
+
+  @Post('calendar/import')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('bearer')
+  @ApiOperation({ summary: 'Импортировать события Google Calendar как задачи LineUP' })
+  @ApiOkResponse({ type: GoogleCalendarImportDto })
+  async importTasks(@Req() req: AuthedRequest) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+    return this.googleCalendar.importGoogleTasks(userId);
   }
 
   @Post('calendar/clear')

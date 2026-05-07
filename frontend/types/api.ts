@@ -48,6 +48,17 @@ export type GoogleCalendarSyncResult = {
   syncedAt: string;
 };
 
+export type GoogleCalendarImportResult = {
+  imported: number;
+  updated: number;
+  skipped: number;
+  skippedLineupEvents: number;
+  skippedAllDay: number;
+  completedPast: number;
+  futureConflicts: number;
+  syncedAt: string;
+};
+
 export type Tag = {
   id: string;
   userId: string;

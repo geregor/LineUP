@@ -1,5 +1,11 @@
 import { HttpClient } from '@/lib/http-client';
-import { GoogleCalendarConnectUrl, GoogleCalendarStatus, GoogleCalendarSyncResult, SuccessResponse } from '@/types/api';
+import {
+  GoogleCalendarConnectUrl,
+  GoogleCalendarImportResult,
+  GoogleCalendarStatus,
+  GoogleCalendarSyncResult,
+  SuccessResponse,
+} from '@/types/api';
 
 export class GoogleCalendarApi {
   constructor(private readonly client: HttpClient) {}
@@ -19,6 +25,10 @@ export class GoogleCalendarApi {
 
   syncCalendar() {
     return this.client.post<GoogleCalendarSyncResult>('/integrations/google/calendar/sync', {});
+  }
+
+  importTasks() {
+    return this.client.post<GoogleCalendarImportResult>('/integrations/google/calendar/import', {});
   }
 
   clearCalendar() {

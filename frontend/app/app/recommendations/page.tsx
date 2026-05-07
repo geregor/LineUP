@@ -159,6 +159,10 @@ function MobileRecommendationsView({
   rollbackSnapshotByRecommendation: Record<string, string>;
   restoringId: string | null;
 }) {
+  const newCount = items.filter((item) => !item.isApplied).length;
+  const appliedCount = items.filter((item) => item.isApplied).length;
+  const bestImpact = items.reduce((max, item) => Math.max(max, Math.abs(item.impact.weekLoadBefore - item.impact.weekLoadAfter)), 0);
+
   return (
     <div className={styles.mobilePage}>
       {/* Header */}
@@ -173,6 +177,24 @@ function MobileRecommendationsView({
         >
           <IconRefresh size={20} spinning={genState === 'loading'} />
         </button>
+      </div>
+
+      <section className={styles.mobileHero}>
+        <div>
+          <span>Интеллектуальные советы</span>
+          <strong>{newCount} активных</strong>
+          <em>Система анализирует план и предлагает изменения с измеримым эффектом.</em>
+        </div>
+        <div className={styles.mobileHeroBadge}>
+          <b>{bestImpact.toFixed(1)}%</b>
+          <small>макс. эффект</small>
+        </div>
+      </section>
+
+      <div className={styles.mobileStatsRow}>
+        <span><b>{items.length}</b> всего</span>
+        <span><b>{appliedCount}</b> применено</span>
+        <span><b>{stale ? 'Да' : 'Нет'}</b> пересчёт</span>
       </div>
 
       {/* Date pickers */}

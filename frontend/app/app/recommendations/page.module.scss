@@ -607,6 +607,103 @@
     &:disabled { opacity: 0.5; cursor: not-allowed; }
   }
 
+  .mobileHero {
+    display: flex;
+    align-items: stretch;
+    gap: 14px;
+    margin: 12px 16px;
+    padding: 18px;
+    border-radius: 26px;
+    background:
+      radial-gradient(circle at 90% 10%, rgba(124, 133, 250, 0.5), transparent 36%),
+      linear-gradient(135deg, #25294a 0%, #656df0 100%);
+    color: #fff;
+    box-shadow: 0 18px 42px rgba(91, 108, 249, 0.28);
+
+    > div:first-child {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    span {
+      color: rgba(255, 255, 255, 0.72);
+      font-size: 11px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    strong {
+      font-size: 28px;
+      line-height: 1;
+      font-weight: 900;
+      letter-spacing: -0.06em;
+    }
+
+    em {
+      max-width: 280px;
+      color: rgba(255, 255, 255, 0.76);
+      font-size: 12px;
+      font-style: normal;
+      line-height: 1.35;
+    }
+  }
+
+  .mobileHeroBadge {
+    width: 86px;
+    border-radius: 22px;
+    display: grid;
+    place-content: center;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+
+    b {
+      font-size: 21px;
+      line-height: 1;
+      font-weight: 900;
+      letter-spacing: -0.06em;
+    }
+
+    small {
+      margin-top: 5px;
+      color: rgba(255, 255, 255, 0.7);
+      font-size: 10px;
+      font-weight: 900;
+      text-transform: uppercase;
+    }
+  }
+
+  .mobileStatsRow {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 0 16px 12px;
+
+    span {
+      padding: 10px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 10px;
+      font-weight: 800;
+      line-height: 1.25;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.04);
+    }
+
+    b {
+      display: block;
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 900;
+      margin-bottom: 2px;
+    }
+  }
+
   .mobileDateRow {
     display: flex;
     gap: 8px;

@@ -839,7 +839,7 @@
 
 .colorPickerPopup {
   position: absolute;
-  top: calc(100% + 6px);
+  bottom: calc(100% + 6px);
   right: 0;
   z-index: 100;
   background: var(--surface);
@@ -1151,6 +1151,15 @@
 
 .timelineBlock {
   z-index: 1;
+  border: 1.5px solid currentColor;
+  border-left-width: 4px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+
+  &:hover {
+    transform: none;
+    z-index: 1;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 4px 14px rgba(0, 0, 0, 0.1);
+  }
 }
 
 .timelineTask {
@@ -1252,7 +1261,6 @@
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 10px;
-  overflow-x: auto;
 }
 
 .weekDay {
@@ -1388,6 +1396,77 @@
 
   &:hover {
     background: rgba(229, 62, 62, 0.08) !important;
+  }
+}
+
+:global([data-theme="dark"]) {
+  .weekDay {
+    background: linear-gradient(180deg, #1b1b22 0%, #151519 100%);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: 0 16px 34px rgba(0, 0, 0, 0.28);
+  }
+
+  .weekDayHeader {
+    background: rgba(255, 255, 255, 0.025);
+    border-bottom-color: rgba(255, 255, 255, 0.07);
+
+    &.today {
+      background: linear-gradient(135deg, rgba(124, 133, 250, 0.28), rgba(124, 133, 250, 0.12));
+      border-bottom-color: rgba(124, 133, 250, 0.22);
+    }
+  }
+
+  .weekDayLabel {
+    color: #f6f6fb;
+
+    .today & {
+      color: #aeb5ff;
+    }
+  }
+
+  .weekDayCount {
+    background: rgba(0, 0, 0, 0.34);
+    color: #c8c8d6;
+  }
+
+  .weekItem {
+    background: rgba(255, 255, 255, 0.035);
+    border-color: rgba(255, 255, 255, 0.08);
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.055);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.26);
+    }
+
+    strong {
+      color: #f7f7fb;
+    }
+
+    small {
+      color: #a7a7b8;
+    }
+  }
+
+  .weekItemSelected {
+    border-color: #8d95ff;
+    box-shadow: 0 0 0 2px rgba(124, 133, 250, 0.36), 0 12px 28px rgba(0, 0, 0, 0.24);
+  }
+
+  .emptyDay {
+    background: rgba(255, 255, 255, 0.018);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #6f7084;
+  }
+
+  .actions button {
+    background: rgba(255, 255, 255, 0.035);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: #e8e8f1;
+
+    &:hover {
+      background: rgba(124, 133, 250, 0.14);
+      border-color: rgba(124, 133, 250, 0.32);
+    }
   }
 }
 
@@ -1541,6 +1620,56 @@
   gap: 4px;
 }
 
+
+:global([data-theme="dark"]) {
+  .agendaSection {
+    background: linear-gradient(180deg, #1b1b22 0%, #151519 100%);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: 0 16px 34px rgba(0, 0, 0, 0.28);
+  }
+
+  .dayGroupHeader {
+    background: linear-gradient(180deg, rgba(27, 27, 34, 0.98), rgba(27, 27, 34, 0.88));
+    backdrop-filter: blur(10px);
+  }
+
+  .dayGroupLabel {
+    background: rgba(124, 133, 250, 0.18);
+    color: #dfe2ff;
+    border: 1px solid rgba(124, 133, 250, 0.28);
+  }
+
+  .dayGroupCount {
+    background: rgba(0, 0, 0, 0.34);
+    color: #c8c8d6;
+  }
+
+  .agendaItem {
+    background: rgba(255, 255, 255, 0.035);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: none;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.055);
+      border-color: rgba(124, 133, 250, 0.24);
+    }
+  }
+
+  .agendaItemSelected {
+    border-color: #8d95ff;
+    box-shadow: 0 0 0 2px rgba(124, 133, 250, 0.36), 0 12px 28px rgba(0, 0, 0, 0.24);
+  }
+
+  .agendaTimeStart,
+  .agendaTitle {
+    color: #f7f7fb;
+  }
+
+  .agendaTimeEnd,
+  .agendaMeta {
+    color: #a7a7b8;
+  }
+}
 /* ─── Schedule slots ──────────────────────────────────── */
 .slotsSection {
   background: var(--surface);
@@ -1621,6 +1750,85 @@
 }
 
 /* ─── Responsive ──────────────────────────────────────── */
+@media (max-width: 1280px) {
+  .mainRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    align-items: start;
+  }
+
+  .mainCol {
+    width: 100%;
+  }
+
+  .inspectorPane {
+    width: 100%;
+    position: sticky;
+    top: 76px;
+  }
+
+  .inspectorHint {
+    width: 100%;
+    position: sticky;
+    top: 76px;
+  }
+
+  .weekGrid {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+
+  .timelineCard {
+    padding: 18px;
+  }
+
+  .timelineHead {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .timelineControls {
+    width: 100%;
+    align-items: stretch;
+  }
+
+  .dayNav {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .dayNavLabel {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .timelineLegend {
+    gap: 8px;
+    max-width: 100%;
+  }
+
+  .timelineViewport {
+    overflow: auto;
+  }
+
+  .dayTimeline {
+    min-width: 440px;
+  }
+
+  .timelineTask {
+    padding-right: 12px;
+  }
+
+  .eventActions {
+    position: static;
+    float: right;
+    max-width: 100%;
+    margin: 0 0 4px 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
 @media (max-width: 1200px) {
   .autoRowBreak {
     grid-template-columns: 1fr 1fr 1fr;
@@ -1636,17 +1844,40 @@
     padding: 16px;
   }
 
-  .mainRow {
-    flex-direction: column;
-  }
-
   .formPane {
     width: 100%;
     position: static;
   }
 
+  .mainRow {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .inspectorPane,
+  .inspectorHint {
+    width: 100%;
+    position: static;
+  }
+
   .weekGrid {
-    grid-template-columns: repeat(4, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  .dayTimeline {
+    min-width: 520px;
+  }
+
+  .eventActions {
+    position: absolute;
+    float: none;
+    top: 4px;
+    right: 4px;
+    margin: 0;
+  }
+
+  .timelineTask {
+    padding-right: 80px;
   }
 
   .autoRowCompress,
@@ -1678,8 +1909,10 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 14px 16px 12px;
-    background: var(--surface);
+    padding: 16px 16px 14px;
+    background:
+      radial-gradient(circle at 84% 0%, rgba(124, 133, 250, 0.18), transparent 34%),
+      var(--surface);
     border-bottom: 1px solid var(--border);
     color: var(--text-sec);
     flex-shrink: 0;
@@ -1720,9 +1953,14 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 16px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
+    margin: 12px 16px 0;
+    padding: 12px;
+    background:
+      radial-gradient(circle at 88% 18%, rgba(124, 133, 250, 0.34), transparent 30%),
+      linear-gradient(135deg, color-mix(in srgb, var(--primary) 18%, var(--surface)) 0%, var(--surface) 80%);
+    border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--border));
+    border-radius: 22px;
+    box-shadow: var(--shadow);
   }
 
   .mobilePlannerCompressBtn {
@@ -1776,12 +2014,74 @@
     overflow: hidden;
   }
 
+  .mobilePlannerVersionCard {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 10px 16px 0;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+
+    > div:first-child {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    strong {
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    span {
+      color: var(--text-muted);
+      font-size: 11px;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 220px;
+    }
+  }
+
+  .mobilePlannerVersionActions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+
+    button {
+      min-height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface-alt);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 800;
+      font-family: inherit;
+      cursor: pointer;
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+    }
+  }
+
   .mobilePlannerWeekScroller {
     display: flex;
+    margin: 12px 16px 0;
     background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    padding: 8px 4px;
-    gap: 2px;
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 6px;
+    gap: 4px;
     flex-shrink: 0;
   }
 
@@ -1852,7 +2152,7 @@
   .mobilePlannerEvents {
     flex: 1;
     overflow-y: auto;
-    padding: 12px 16px;
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1967,9 +2267,10 @@
   .mobilePlannerEventCard {
     display: flex;
     gap: 10px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    border-left: 3px solid transparent;
+    padding: 13px 14px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    border-left: 4px solid transparent;
     cursor: pointer;
     transition: transform 120ms, box-shadow 120ms;
 
@@ -1981,10 +2282,12 @@
   .mobilePlannerEventTask {
     background: var(--surface);
     border-left-color: var(--primary);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.04);
   }
 
   .mobilePlannerEventBlock {
-    border-radius: 12px;
+    border-radius: 18px;
+    border-style: dashed;
   }
 
 
@@ -2079,8 +2382,10 @@
     max-height: 78vh;
     overflow-y: auto;
     padding: 10px 16px calc(18px + env(safe-area-inset-bottom, 0px));
-    border-radius: 24px 24px 0 0;
-    background: var(--surface);
+    border-radius: 28px 28px 0 0;
+    background:
+      radial-gradient(circle at 90% 0%, rgba(124, 133, 250, 0.1), transparent 28%),
+      var(--surface);
     border: 1px solid var(--border);
     box-shadow: 0 -22px 50px rgba(0, 0, 0, 0.24);
     animation: plannerSheetUp 180ms ease-out;
@@ -2194,4 +2499,6 @@
     background: rgba(229, 62, 62, 0.08) !important;
   }
 }
+
+
 

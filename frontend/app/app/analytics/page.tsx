@@ -71,6 +71,15 @@ function toDateInputValue(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function getTrailingRange(days: number): [Date, Date] {
+  const to = new Date();
+  to.setHours(23, 59, 59, 999);
+  const from = new Date(to);
+  from.setDate(to.getDate() - days + 1);
+  from.setHours(0, 0, 0, 0);
+  return [from, to];
+}
+
 function weekShortLabel(from: Date): string {
   const to = new Date(from);
   to.setDate(to.getDate() + 6);
@@ -176,7 +185,16 @@ function MobileAnalyticsView({
   const avgPerDay = analytics && analytics.days.length > 0
     ? Math.round(analytics.taskMinutes / analytics.days.length)
     : 0;
-  const maxLoad = analytics ? Math.max(...analytics.days.map((d) => d.loadIndex), 1) : 1;
+  const busiestDay = analytics?.days.find((day) => day.date === analytics.busiestDay) ?? analytics?.days[0] ?? null;
+  const busyMinutes = analytics ? analytics.sleepMinutes + analytics.taskMinutes + analytics.occupiedMinutes : 0;
+  const totalMinutes = analytics?.totalMinutes || 1;
+  const activePeriodLabel = MOBILE_PERIODS.find((period) => period.days === activePeriod)?.label ?? `${activePeriod} дней`;
+  const structure = analytics ? [
+    { key: 'free', label: 'Свободно', value: analytics.freeMinutes, cls: styles.mobileStructureFree },
+    { key: 'sleep', label: 'Сон', value: analytics.sleepMinutes, cls: styles.mobileStructureSleep },
+    { key: 'task', label: 'Задачи', value: analytics.taskMinutes, cls: styles.mobileStructureTask },
+    { key: 'fixed', label: 'Блоки', value: analytics.occupiedMinutes, cls: styles.mobileStructureFixed },
+  ].filter((item) => item.value > 0) : [];
 
   return (
     <div className={styles.mobileAnalyticsPage}>
@@ -203,10 +221,16 @@ function MobileAnalyticsView({
           <>
             {/* Hero card */}
             <div className={styles.mobileHeroCard}>
-              <div className={styles.mobileHeroLabel}>ЗАГРУЗКА НЕДЕЛИ</div>
-              <div className={styles.mobileHeroValue}>{analytics.loadIndex}%</div>
-              <div className={styles.mobileHeroSub}>
-                {analytics.loadIndex < 60 ? '↓ Низкая нагрузка' : analytics.loadIndex <= 80 ? '→ Нормальная нагрузка' : '↑ Высокая нагрузка'}
+              <div>
+                <div className={styles.mobileHeroLabel}>ЗАГРУЗКА ПЕРИОДА</div>
+                <div className={styles.mobileHeroValue}>{analytics.loadIndex}%</div>
+                <div className={styles.mobileHeroSub}>
+                  {analytics.loadIndex < 60 ? 'Низкая нагрузка' : analytics.loadIndex <= 80 ? 'Нормальная нагрузка' : 'Высокая нагрузка'}
+                </div>
+              </div>
+              <div className={styles.mobileHeroRing} style={{ background: `conic-gradient(#fff ${analytics.loadIndex * 3.6}deg, rgba(255,255,255,0.2) 0deg)` }}>
+                <span>{analytics.days.length}</span>
+                <small>дн.</small>
               </div>
             </div>
 
@@ -229,28 +253,79 @@ function MobileAnalyticsView({
               </div>
             </div>
 
+            <div className={styles.mobileInsightGrid}>
+              <div className={styles.mobileInsightCard}>
+                <span>Самый нагруженный день</span>
+                <strong>{busiestDay ? formatBusiestDayLabel(busiestDay.date) : '—'}</strong>
+                <small>{busiestDay ? `${busiestDay.loadIndex}% загрузки` : 'нет данных'}</small>
+              </div>
+              <div className={styles.mobileInsightCard}>
+                <span>Занято времени</span>
+                <strong>{formatMinutes(busyMinutes)}</strong>
+                <small>сон, задачи и fixed blocks</small>
+              </div>
+            </div>
+
+            <div className={styles.mobileStructureCard}>
+              <div className={styles.mobileChartHeader}>
+                <span className={styles.mobileChartTitle}>Структура времени</span>
+                <span className={styles.mobileChartPeriod}>100%</span>
+              </div>
+              <div className={styles.mobileStructureBar}>
+                {structure.map((item) => (
+                  <span
+                    key={item.key}
+                    className={item.cls}
+                    style={{ width: `${Math.max(2, (item.value / totalMinutes) * 100)}%` }}
+                    title={`${item.label}: ${formatMinutes(item.value)}`}
+                  />
+                ))}
+              </div>
+              <div className={styles.mobileStructureLegend}>
+                {structure.map((item) => (
+                  <span key={item.key}>
+                    <i className={item.cls} />
+                    {item.label} · {formatMinutes(item.value)}
+                  </span>
+                ))}
+              </div>
+            </div>
+
             {/* Bar chart */}
             <div className={styles.mobileChartCard}>
               <div className={styles.mobileChartHeader}>
                 <span className={styles.mobileChartTitle}>Загрузка по дням</span>
-                <span className={styles.mobileChartPeriod}>{analytics.days.length} дн.</span>
+                <span className={styles.mobileChartPeriod}>{activePeriodLabel}</span>
               </div>
-              <div className={styles.mobileBarChart}>
-                {analytics.days.map((day) => {
-                  const pct = Math.round((day.loadIndex / maxLoad) * 100);
-                  const isHighest = day.date === analytics.busiestDay;
-                  return (
-                    <div key={day.date} className={styles.mobileBarCol}>
-                      {isHighest && <span className={styles.mobileBarPeak}>{day.loadIndex}%</span>}
-                      <div className={styles.mobileBarTrack}>
-                        <div className={`${styles.mobileBar}${isHighest ? ' ' + styles.mobileBarHighest : ''}`}
-                          style={{ height: `${Math.max(4, pct)}%` }} />
+              <div className={styles.mobileBarScroller}>
+                <div className={styles.mobileBarChart}>
+                  {analytics.days.map((day) => {
+                    const isHighest = day.date === analytics.busiestDay;
+                    return (
+                      <div key={day.date} className={styles.mobileBarCol}>
+                        {isHighest && <span className={styles.mobileBarPeak}>{day.loadIndex}%</span>}
+                        <div className={styles.mobileBarTrack}>
+                          <div className={`${styles.mobileBar}${isHighest ? ' ' + styles.mobileBarHighest : ''}`}
+                            style={{ height: `${Math.max(4, day.loadIndex)}%` }} />
+                        </div>
+                        <span className={styles.mobileBarLabel}>{day.date.slice(8)}</span>
                       </div>
-                      <span className={styles.mobileBarLabel}>{day.date.slice(8)}</span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
+            </div>
+
+            <div className={styles.mobileDayList}>
+              {analytics.days.map((day) => (
+                <div key={day.date} className={styles.mobileDayRow}>
+                  <span>{formatBusiestDayLabel(day.date)}</span>
+                  <div>
+                    <i style={{ width: `${day.loadIndex}%` }} />
+                  </div>
+                  <strong>{day.loadIndex}%</strong>
+                </div>
+              ))}
             </div>
           </>
         ) : null}
@@ -290,6 +365,14 @@ const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
 
   const [tagStats, setTagStats] = useState<import('@/types/api').TagStat[] | null>(null);
   const [tagStatsLoading, setTagStatsLoading] = useState(false);
+
+  function applyMobilePeriod(days: number) {
+    setActivePeriod(days);
+    const [from, to] = getTrailingRange(days);
+    setFromDate(toDateInputValue(from));
+    setToDate(toDateInputValue(to));
+    setPreset('this');
+  }
 
   function applyPreset(p: WeekPreset) {
     setPreset(p);
@@ -504,7 +587,7 @@ const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
     <MobileAnalyticsView
       analytics={analytics}
       activePeriod={activePeriod}
-      setActivePeriod={setActivePeriod}
+      setActivePeriod={applyMobilePeriod}
       loading={loading}
     />
     <div className={styles.page}>

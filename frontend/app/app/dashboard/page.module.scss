@@ -1374,6 +1374,21 @@
   border-left: 4px solid transparent;
 }
 
+.mobileScheduleBlock {
+  position: relative;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--primary) 10%, transparent) 0 8px,
+      transparent 8px 16px
+    ),
+    color-mix(in srgb, var(--primary) 7%, var(--surface));
+  border: 1px dashed color-mix(in srgb, var(--primary) 34%, var(--border));
+  border-left-width: 4px;
+  box-shadow: none;
+}
+
 .mobileScheduleTime {
   min-width: 48px;
 }
@@ -1405,6 +1420,25 @@
   font-size: 11px;
   color: var(--text-sec);
   margin-top: 2px;
+}
+
+:global([data-theme="dark"]) {
+  .mobileScheduleItem {
+    background: #19191f;
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: none;
+  }
+
+  .mobileScheduleBlock {
+    background:
+      repeating-linear-gradient(
+        135deg,
+        rgba(129, 140, 248, 0.12) 0 8px,
+        transparent 8px 16px
+      ),
+      rgba(129, 140, 248, 0.06);
+    border-color: rgba(129, 140, 248, 0.38);
+  }
 }
 
 .mobileFab {

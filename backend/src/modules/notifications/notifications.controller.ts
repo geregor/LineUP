@@ -6,7 +6,7 @@ import { ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from './notifications.service';
 import { SubscribePushDto } from './dto/subscribe-push.dto';
-import { NotificationChannel, NotificationStatus } from '@prisma/client';
+import { NotificationChannel, NotificationStatus, NotificationType } from '@prisma/client';
 
 type AuthedRequest = Request & { user?: { userId: string; email: string } };
 
@@ -67,6 +67,42 @@ export class NotificationsController {
 
     await this.notifications.sendTestEmail({ to: user.email, userName: user.name });
     return { success: true as const };
+  }
+
+  @Post('test-push')
+  @ApiBearerAuth('bearer')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Отправить тестовое push-уведомление в текущие браузеры пользователя' })
+  @ApiOkResponse({ schema: { example: { success: true, sent: 1 } } })
+  async sendTestPush(@Req() req: AuthedRequest) {
+    const userId = req.user?.userId;
+    if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { name: true, notificationsEnabled: true },
+    });
+    if (!user) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
+    if (!user.notificationsEnabled) {
+      throw new ApiError('VALIDATION_ERROR', 'Уведомления отключены в настройках профиля.');
+    }
+
+    const sent = await this.notifications.sendPushToUser(
+      userId,
+      {
+        title: 'LineUP: тестовое push-уведомление',
+        body: `${user.name}, push-уведомления работают корректно.`,
+        url: '/app/profile',
+        type: NotificationType.schedule_changed,
+      },
+      { bypassThrottle: true },
+    );
+
+    if (sent === 0) {
+      throw new ApiError('VALIDATION_ERROR', 'Нет активной push-подписки для этого браузера.');
+    }
+
+    return { success: true as const, sent };
   }
 
   @Get()

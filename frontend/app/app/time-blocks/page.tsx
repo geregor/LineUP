@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { CSSProperties, FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useApiFactory } from '@/hooks/use-api-factory';
@@ -8,6 +8,7 @@ import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { TimeBlocksUseCase } from '@/use-cases/time-blocks-use-case';
 import { TimeBlock } from '@/types/api';
 import { Sk } from '@/components/ui/Skeleton';
+import { BLOCK_COLOR_PRESETS } from '@/lib/time-block-utils';
 import styles from './page.module.scss';
 
 /* ─── constants ───────────────────────────────────────────── */
@@ -582,18 +583,33 @@ export default function TimeBlocksPage() {
                 </div>
                 <div className={styles.formGroup}>
                   <label className={styles.formLabel}>Цвет</label>
-                  <div className={styles.colorRow}>
-                    <input
-                      type="color"
-                      className={styles.colorPicker}
-                      value={fColor || TYPE_META[fType]?.color || '#6B7280'}
-                      onChange={(e) => setFColor(e.target.value)}
-                    />
-                    {fColor && (
-                      <button type="button" className={styles.colorReset} onClick={() => setFColor('')}>
-                        По умолчанию
-                      </button>
-                    )}
+                  <div className={styles.colorPresetWrap}>
+                    <div className={styles.colorPresetGrid} role="radiogroup" aria-label="Цвет блока времени">
+                      {BLOCK_COLOR_PRESETS.map((color) => {
+                        const selectedColor = (fColor || TYPE_META[fType]?.color || '#6B7280').toUpperCase();
+                        const isActive = selectedColor === color.toUpperCase();
+                        return (
+                          <button
+                            key={color}
+                            type="button"
+                            className={`${styles.colorPreset} ${isActive ? styles.colorPresetActive : ''}`}
+                            style={{ background: color }}
+                            aria-label={`Выбрать цвет ${color}`}
+                            aria-checked={isActive}
+                            role="radio"
+                            onClick={() => setFColor(color)}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className={styles.colorPresetFooter}>
+                      <span className={styles.colorValue}>{(fColor || TYPE_META[fType]?.color || '#6B7280').toUpperCase()}</span>
+                      {fColor && (
+                        <button type="button" className={styles.colorReset} onClick={() => setFColor('')}>
+                          Цвет типа
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -680,9 +696,10 @@ export default function TimeBlocksPage() {
 function MobileBlockCard({ block, onEdit, onToggle }: { block: TimeBlock; onEdit: (b: TimeBlock) => void; onToggle: (b: TimeBlock) => void }) {
   const tm = TYPE_META[block.type] ?? { label: block.type, color: '#6B7280' };
   const color = block.color ?? tm.color;
+  const blockStyle = { '--block-color': color } as CSSProperties;
 
   return (
-    <button type="button" className={`${styles.mobileBlockCard}${!block.isActive ? ' ' + styles.mobileBlockCardInactive : ''}`} onClick={() => onEdit(block)}>
+    <button type="button" className={`${styles.mobileBlockCard}${!block.isActive ? ' ' + styles.mobileBlockCardInactive : ''}`} style={blockStyle} onClick={() => onEdit(block)}>
       <span className={styles.mobileCardAccent} style={{ background: color }} />
       <span className={styles.mobileCardIconWrap} style={{ background: color + '22' }}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

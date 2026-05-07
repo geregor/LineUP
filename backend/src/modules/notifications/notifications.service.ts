@@ -83,27 +83,30 @@ export class NotificationsService {
   async sendPushToUser(
     userId: string,
     payload: { title: string; body: string; url: string; type: NotificationType },
-  ): Promise<void> {
+    options: { bypassThrottle?: boolean } = {},
+  ): Promise<number> {
     if (!this.pushEnabled) {
       this.logger.warn('[DEV] Push not sent — VAPID keys not configured');
-      return;
+      return 0;
     }
 
-    // Server-side throttle: skip if same type sent in last 3 hours
-    const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
-    const recent = await this.prisma.notificationLog.findFirst({
-      where: {
-        userId,
-        channel: NotificationChannel.push,
-        type: payload.type,
-        sentAt: { gte: threeHoursAgo },
-        status: NotificationStatus.sent,
-      },
-    });
-    if (recent) return;
+    if (!options.bypassThrottle) {
+      // Server-side throttle: skip if same type sent in last 3 hours
+      const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+      const recent = await this.prisma.notificationLog.findFirst({
+        where: {
+          userId,
+          channel: NotificationChannel.push,
+          type: payload.type,
+          sentAt: { gte: threeHoursAgo },
+          status: NotificationStatus.sent,
+        },
+      });
+      if (recent) return 0;
+    }
 
     const subs = await this.prisma.pushSubscription.findMany({ where: { userId } });
-    if (subs.length === 0) return;
+    if (subs.length === 0) return 0;
 
     const pushPayload = JSON.stringify({
       title: payload.title,
@@ -128,6 +131,7 @@ export class NotificationsService {
     );
 
     const sentAny = results.some((r) => r.status === 'fulfilled' && (r.value as any).ok);
+    const sentCount = results.filter((r) => r.status === 'fulfilled' && (r.value as any).ok).length;
     if (sentAny) {
       await this.prisma.notificationLog.create({
         data: {
@@ -141,6 +145,8 @@ export class NotificationsService {
         },
       });
     }
+
+    return sentCount;
   }
 
   async sendEodRescheduleNotification(
