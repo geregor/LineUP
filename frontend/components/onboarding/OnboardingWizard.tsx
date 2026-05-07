@@ -3,6 +3,7 @@
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApiFactory } from '@/hooks/use-api-factory';
+import { getReadableApiError } from '@/lib/api-error';
 import styles from './OnboardingWizard.module.scss';
 
 const TOTAL_STEPS = 4;
@@ -55,8 +56,8 @@ export function OnboardingWizard({ onComplete }: Props) {
     try {
       await usersApi.update({ preferredDayStart: `${dayStart}:00`, preferredDayEnd: `${dayEnd}:00` });
       advance();
-    } catch {
-      setError('Не удалось сохранить настройки. Попробуйте ещё раз.');
+    } catch (err) {
+      setError(getReadableApiError(err, 'Не удалось сохранить настройки. Попробуйте ещё раз.'));
     } finally {
       setLoading(false);
     }
@@ -96,8 +97,8 @@ export function OnboardingWizard({ onComplete }: Props) {
         });
       }
       advance();
-    } catch {
-      setError('Не удалось создать блок сна. Попробуйте ещё раз.');
+    } catch (err) {
+      setError(getReadableApiError(err, 'Не удалось создать блок сна. Попробуйте ещё раз.'));
     } finally {
       setLoading(false);
     }
@@ -114,8 +115,8 @@ export function OnboardingWizard({ onComplete }: Props) {
       await scheduleApi.rebuild(from.toISOString(), to.toISOString(), 'compress', 15);
       onComplete();
       router.push('/app/planner');
-    } catch {
-      setError('Не удалось сгенерировать расписание. Попробуйте позже.');
+    } catch (err) {
+      setError(getReadableApiError(err, 'Не удалось сгенерировать расписание. Попробуйте позже.'));
     } finally {
       setLoading(false);
     }

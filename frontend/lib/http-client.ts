@@ -49,10 +49,19 @@ export class HttpClient {
     if (!response.ok) {
       const text = await response.text();
       const isAuthRoute = path.startsWith('/auth/');
+      const isEmailNotVerified = response.status === 403 && text.includes('"Email not verified"');
       if (response.status === 401 && allowRefresh && !isAuthRoute && typeof window !== 'undefined') {
         const refreshedAccessToken = await HttpClient.refreshAccessToken();
         if (refreshedAccessToken) {
           return this.requestWithAuthRetry<T>(path, init, false);
+        }
+      }
+
+      if (isEmailNotVerified && !isAuthRoute && typeof window !== 'undefined') {
+        AuthStore.clear();
+        AuthStore.clearOnboarded();
+        if (window.location.pathname !== '/login') {
+          window.location.href = '/login?error=email_not_verified';
         }
       }
 

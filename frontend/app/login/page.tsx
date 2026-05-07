@@ -2,7 +2,7 @@
 
 import { FormEvent, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { AuthStore } from '@/lib/auth-store';
 import { HttpClient } from '@/lib/http-client';
 import { AuthApi } from '@/lib/api/auth-api';
@@ -14,9 +14,14 @@ import styles from './page.module.scss';
 
 export default function LoginPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialError =
+    searchParams.get('error') === 'email_not_verified'
+      ? 'Подтвердите email перед входом в аккаунт. Если письмо не пришло, запросите новую ссылку подтверждения.'
+      : null;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [loading, setLoading] = useState(false);
 
   const useCase = useMemo(() => new AuthUseCase(new AuthApi(new HttpClient())), []);
