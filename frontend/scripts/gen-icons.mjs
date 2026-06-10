@@ -1,4 +1,4 @@
-// Generates public/icons/icon-192.png and icon-512.png
+// Generates public/icons/icon-192.png and icon-512.png from the LineUP mark.
 // Run once: node scripts/gen-icons.mjs
 import { writeFileSync, mkdirSync } from 'fs';
 import zlib from 'zlib';
@@ -30,28 +30,59 @@ function chunk(type, data) {
   return Buffer.concat([lenBuf, typeBytes, data, crcBuf]);
 }
 
-function makePNG(size, r, g, b) {
+function makePNG(size) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8;  // bit depth
-  ihdr[9] = 2;  // color type: RGB
-  ihdr[10] = 0; // compression
-  ihdr[11] = 0; // filter
-  ihdr[12] = 0; // interlace
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
 
-  // Raw image data: each row = filter byte (0) + RGB pixels
   const rowSize = 1 + size * 3;
   const raw = Buffer.alloc(size * rowSize);
-  for (let y = 0; y < size; y++) {
-    raw[y * rowSize] = 0; // filter: None
-    for (let x = 0; x < size; x++) {
-      const i = y * rowSize + 1 + x * 3;
-      raw[i] = r;
-      raw[i + 1] = g;
-      raw[i + 2] = b;
+
+  function setPixel(x, y, r, g, b) {
+    if (x < 0 || y < 0 || x >= size || y >= size) return;
+    const i = y * rowSize + 1 + x * 3;
+    raw[i] = r;
+    raw[i + 1] = g;
+    raw[i + 2] = b;
+  }
+
+  function fillRect(x0, y0, w, h, r, g, b) {
+    for (let y = Math.max(0, y0); y < Math.min(size, y0 + h); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(size, x0 + w); x++) setPixel(x, y, r, g, b);
     }
   }
+
+  function fillCircle(cx, cy, radius, r, g, b) {
+    const rr = radius * radius;
+    for (let y = Math.floor(cy - radius); y <= Math.ceil(cy + radius); y++) {
+      for (let x = Math.floor(cx - radius); x <= Math.ceil(cx + radius); x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        if (dx * dx + dy * dy <= rr) setPixel(x, y, r, g, b);
+      }
+    }
+  }
+
+  for (let y = 0; y < size; y++) {
+    raw[y * rowSize] = 0;
+    for (let x = 0; x < size; x++) setPixel(x, y, 0x56, 0x69, 0xfc);
+  }
+
+  const s = size / 100;
+  const white = [0xff, 0xff, 0xff];
+
+  fillRect(Math.round(26.4 * s), Math.round(30.3 * s), Math.round(2.6 * s), Math.round(11.7 * s), ...white);
+  fillRect(Math.round(26.4 * s), Math.round(58.0 * s), Math.round(2.6 * s), Math.round(11.7 * s), ...white);
+  fillCircle(27.7 * s, 22.3 * s, 5.4 * s, ...white);
+  fillCircle(27.7 * s, 50.0 * s, 5.4 * s, ...white);
+  fillCircle(27.7 * s, 77.7 * s, 5.4 * s, ...white);
+  fillRect(Math.round(39.4 * s), Math.round(17.0 * s), Math.round(14.1 * s), Math.round(66.1 * s), ...white);
+  fillRect(Math.round(39.4 * s), Math.round(70.1 * s), Math.round(38.2 * s), Math.round(13.0 * s), ...white);
 
   const compressed = zlib.deflateSync(raw, { level: 9 });
 
@@ -64,9 +95,8 @@ function makePNG(size, r, g, b) {
 }
 
 mkdirSync('public/icons', { recursive: true });
-
-// #5B6CF9 — LineUP primary color
-writeFileSync('public/icons/icon-192.png', makePNG(192, 0x5b, 0x6c, 0xf9));
-writeFileSync('public/icons/icon-512.png', makePNG(512, 0x5b, 0x6c, 0xf9));
+writeFileSync('public/icons/icon-192.png', makePNG(192));
+writeFileSync('public/icons/icon-512.png', makePNG(512));
 
 console.log('Icons generated: public/icons/icon-192.png, public/icons/icon-512.png');
+

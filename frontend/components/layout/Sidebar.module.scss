@@ -15,14 +15,28 @@
 
 .logoWrap {
   padding: 24px 20px 20px;
-  font-size: 20px;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  color: var(--text);
+  display: flex;
+  align-items: center;
+  line-height: 0;
 }
 
-.logoLine { font-weight: 700; }
-.logoUp   { font-weight: 400; }
+.logo {
+  width: 132px;
+  height: auto;
+  display: block;
+}
+
+.logoDark {
+  display: none;
+}
+
+:global([data-theme='dark']) .logoLight {
+  display: none;
+}
+
+:global([data-theme='dark']) .logoDark {
+  display: block;
+}
 
 .nav {
   padding: 0 12px;

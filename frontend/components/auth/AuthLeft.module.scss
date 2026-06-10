@@ -43,18 +43,9 @@
 }
 
 .logo {
-  font-size: 32px;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  color: #fff;
-}
-
-.logoLine {
-  font-weight: 700;
-}
-
-.logoUp {
-  font-weight: 400;
+  width: min(260px, 80%);
+  height: auto;
+  display: block;
 }
 
 .tagline {

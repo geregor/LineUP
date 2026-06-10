@@ -32,15 +32,8 @@
     .logo {
       width: 64px;
       height: 64px;
-      background: #5B6CF9;
+      display: block;
       border-radius: 16px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 28px;
-      font-weight: 800;
-      color: #fff;
-      letter-spacing: -1px;
     }
     h1 { font-size: 20px; font-weight: 700; }
     p { font-size: 14px; color: #9ca3af; line-height: 1.6; }
@@ -63,10 +56,11 @@
 </head>
 <body>
   <div class="card">
-    <div class="logo">L</div>
+    <img class="logo" src="/brand/logo-l.svg" alt="LineUP" />
     <h1>Нет соединения</h1>
     <p>Не удалось подключиться к сети.<br/>Проверьте интернет и попробуйте снова.</p>
     <button onclick="location.reload()">Повторить</button>
   </div>
 </body>
 </html>
+

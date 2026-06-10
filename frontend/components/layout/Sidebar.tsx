@@ -222,7 +222,8 @@ export function Sidebar() {
     <aside className={styles.sidebar}>
       {/* Logo */}
       <div className={styles.logoWrap}>
-        <span className={styles.logoLine}>Line</span><span className={styles.logoUp}>UP</span>
+        <img className={`${styles.logo} ${styles.logoLight}`} src="/brand/lineup-logo-light.svg" alt="LineUP" />
+        <img className={`${styles.logo} ${styles.logoDark}`} src="/brand/lineup-logo-dark.svg" alt="LineUP" />
       </div>
 
       {/* Nav */}

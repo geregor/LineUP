@@ -6,10 +6,7 @@ export function AuthLeft() {
       <div className={styles.circle1} />
       <div className={styles.circle2} />
       <div className={styles.content}>
-        <div className={styles.logo}>
-          <span className={styles.logoLine}>Line</span>
-          <span className={styles.logoUp}>UP</span>
-        </div>
+        <img className={styles.logo} src="/brand/lineup-logo-dark.svg" alt="LineUP" />
         <p className={styles.tagline}>Умный планировщик вашего времени</p>
         <Illustration />
         <div className={styles.chips}>
