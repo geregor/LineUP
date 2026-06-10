@@ -17,9 +17,7 @@ describe('AuthService', () => {
   let service: AuthService;
   let prisma: {
     refreshToken: { create: jest.Mock; findFirst: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock };
-    passwordResetToken: { create: jest.Mock; findFirst: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock };
-    emailVerificationToken: { create: jest.Mock; findFirst: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock };
-    user: { update: jest.Mock };
+    user: { update: jest.Mock; findFirst: jest.Mock };
     $transaction: jest.Mock;
   };
   let users: { findByEmail: (email: string) => Promise<any>; create: (input: any) => Promise<any> };
@@ -33,15 +31,13 @@ describe('AuthService', () => {
   beforeEach(async () => {
     prisma = {
       refreshToken: { create: jest.fn(), findFirst: jest.fn(), delete: jest.fn(), deleteMany: jest.fn() },
-      passwordResetToken: { create: jest.fn(), findFirst: jest.fn(), delete: jest.fn(), deleteMany: jest.fn() },
-      emailVerificationToken: { create: jest.fn(), findFirst: jest.fn(), delete: jest.fn(), deleteMany: jest.fn() },
-      user: { update: jest.fn() },
+      user: { update: jest.fn(), findFirst: jest.fn() },
       $transaction: jest.fn(async (arg: any) => (Array.isArray(arg) ? Promise.all(arg) : arg(prisma))),
     };
 
     users = {
       findByEmail: async () => null,
-      create: async (input: any) => ({ id: 'user-1', email: input.email, name: input.name, passwordHash: input.passwordHash, isVerified: !!input.isVerified }),
+      create: async (input: any) => ({ id: 'user-1', email: input.email, name: input.name, passwordHash: input.passwordHash, isVerified: input.isVerified ?? false }),
     };
 
     jwt = {
@@ -82,7 +78,7 @@ describe('AuthService', () => {
 
   it('register() creates user, stores verification token and sends email', async () => {
     const createSpy = jest.spyOn(users, 'create');
-    const tokenCreateSpy = jest.spyOn(prisma.emailVerificationToken, 'create');
+    const updateSpy = jest.spyOn(prisma.user, 'update').mockResolvedValueOnce({ id: 'user-1' } as never);
     const sendSpy = jest.spyOn(notifications, 'sendVerificationEmail');
 
     const result = await service.register({
@@ -96,10 +92,11 @@ describe('AuthService', () => {
       email: 'user@example.com',
       name: 'Egor',
     }));
-    expect(tokenCreateSpy).toHaveBeenCalledWith(expect.objectContaining({
+    expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'user-1' },
       data: expect.objectContaining({
-        userId: 'user-1',
-        tokenHash: expect.any(String),
+        verifyTokenHash: expect.any(String),
+        verifyTokenExpiry: expect.any(Date),
       }),
     }));
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -161,7 +158,8 @@ describe('AuthService', () => {
     })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   });
 
-  it('login() with unverified user throws FORBIDDEN', async () => {
+
+  it('login() with unverified email throws FORBIDDEN', async () => {
     const passwordHash = await bcrypt.hash('Password123!', 10);
     jest.spyOn(users, 'findByEmail').mockResolvedValueOnce({
       id: 'user-1',
@@ -175,7 +173,6 @@ describe('AuthService', () => {
       password: 'Password123!',
     })).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
-
   it('refresh() rotates token and returns new pair', async () => {
     jest.spyOn(jwt, 'verifyAsync').mockResolvedValueOnce({ sub: 'user-1', email: 'user@example.com' });
     jest.spyOn(prisma.refreshToken, 'findFirst').mockResolvedValueOnce({
@@ -251,34 +248,31 @@ describe('AuthService', () => {
 
   it('requestPasswordReset() with unknown email returns success and does not touch DB', async () => {
     jest.spyOn(users, 'findByEmail').mockResolvedValueOnce(null);
-    const deleteManySpy = jest.spyOn(prisma.passwordResetToken, 'deleteMany');
-    const createSpy = jest.spyOn(prisma.passwordResetToken, 'create');
+    const updateSpy = jest.spyOn(prisma.user, 'update');
 
     const result = await service.requestPasswordReset({ email: 'missing@example.com' });
 
     expect(result).toEqual({ success: true });
-    expect(deleteManySpy).not.toHaveBeenCalled();
-    expect(createSpy).not.toHaveBeenCalled();
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 
-  it('requestPasswordReset() with known email deletes old tokens and creates new token', async () => {
+  it('requestPasswordReset() with known email stores reset token on user', async () => {
     jest.spyOn(users, 'findByEmail').mockResolvedValueOnce({
       id: 'user-1',
       email: 'user@example.com',
       name: 'Egor',
     });
-    const deleteManySpy = jest.spyOn(prisma.passwordResetToken, 'deleteMany').mockResolvedValueOnce({ count: 1 } as never);
-    const createSpy = jest.spyOn(prisma.passwordResetToken, 'create').mockResolvedValueOnce({ id: 'reset-1' } as never);
+    const updateSpy = jest.spyOn(prisma.user, 'update').mockResolvedValueOnce({ id: 'user-1' } as never);
     const sendSpy = jest.spyOn(notifications, 'sendPasswordResetEmail');
 
     const result = await service.requestPasswordReset({ email: 'user@example.com' });
 
     expect(result).toEqual({ success: true });
-    expect(deleteManySpy).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
-    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+    expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'user-1' },
       data: expect.objectContaining({
-        userId: 'user-1',
-        tokenHash: expect.any(String),
+        passwordResetTokenHash: expect.any(String),
+        passwordResetTokenExpiry: expect.any(Date),
       }),
     }));
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -289,14 +283,12 @@ describe('AuthService', () => {
   });
 
   it('confirmPasswordReset() with valid token updates password, deletes token and refresh tokens', async () => {
-    jest.spyOn(prisma.passwordResetToken, 'findFirst').mockResolvedValueOnce({
-      id: 'reset-token-id',
-      userId: 'user-1',
-      tokenHash: hashToken('raw-reset-token'),
-      expiresAt: new Date(Date.now() + 60_000),
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValueOnce({
+      id: 'user-1',
+      passwordResetTokenHash: hashToken('raw-reset-token'),
+      passwordResetTokenExpiry: new Date(Date.now() + 60_000),
     });
     const updateSpy = jest.spyOn(prisma.user, 'update').mockResolvedValueOnce({ id: 'user-1' } as never);
-    const deleteSpy = jest.spyOn(prisma.passwordResetToken, 'delete').mockResolvedValueOnce({ id: 'reset-token-id' } as never);
     const deleteManySpy = jest.spyOn(prisma.refreshToken, 'deleteMany').mockResolvedValueOnce({ count: 2 } as never);
 
     const result = await service.confirmPasswordReset({
@@ -308,9 +300,12 @@ describe('AuthService', () => {
     expect(result).toEqual({ success: true });
     expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'user-1' },
-      data: expect.objectContaining({ passwordHash: expect.any(String) }),
+      data: expect.objectContaining({
+        passwordHash: expect.any(String),
+        passwordResetTokenHash: null,
+        passwordResetTokenExpiry: null,
+      }),
     }));
-    expect(deleteSpy).toHaveBeenCalledWith({ where: { id: 'reset-token-id' } });
     expect(deleteManySpy).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
   });
 
@@ -323,89 +318,101 @@ describe('AuthService', () => {
   });
 
   it('confirmPasswordReset() with expired token deletes token and throws UNAUTHORIZED', async () => {
-    jest.spyOn(prisma.passwordResetToken, 'findFirst').mockResolvedValueOnce({
-      id: 'reset-token-id',
-      userId: 'user-1',
-      tokenHash: hashToken('raw-reset-token'),
-      expiresAt: new Date(Date.now() - 60_000),
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValueOnce({
+      id: 'user-1',
+      passwordResetTokenHash: hashToken('raw-reset-token'),
+      passwordResetTokenExpiry: new Date(Date.now() - 60_000),
     });
-    const deleteSpy = jest.spyOn(prisma.passwordResetToken, 'delete').mockResolvedValueOnce({ id: 'reset-token-id' } as never);
+    const updateSpy = jest.spyOn(prisma.user, 'update').mockResolvedValueOnce({ id: 'user-1' } as never);
 
     await expect(service.confirmPasswordReset({
       token: 'raw-reset-token',
       password: 'Password123!',
       passwordConfirm: 'Password123!',
     })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-    expect(deleteSpy).toHaveBeenCalledWith({ where: { id: 'reset-token-id' } });
+    expect(updateSpy).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+      data: { passwordResetTokenHash: null, passwordResetTokenExpiry: null },
+    });
   });
 
   it('verifyEmail() with valid token verifies user and issues tokens', async () => {
-    jest.spyOn(prisma.emailVerificationToken, 'findFirst').mockResolvedValueOnce({
-      id: 'verify-token-id',
-      userId: 'user-1',
-      tokenHash: hashToken('verify-token'),
-      expiresAt: new Date(Date.now() + 60_000),
-    });
-    jest.spyOn(prisma.user, 'update').mockResolvedValueOnce({
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValueOnce({
       id: 'user-1',
       email: 'user@example.com',
       name: 'Egor',
-      isVerified: true,
+      isVerified: false,
+      verifyTokenHash: hashToken('verify-token'),
+      verifyTokenExpiry: new Date(Date.now() + 60_000),
+    });
+    const updateSpy = jest.spyOn(prisma.user, 'update').mockResolvedValueOnce({
+      id: 'user-1',
+      email: 'user@example.com',
+      name: 'Egor',
     } as never);
-    const deleteManySpy = jest.spyOn(prisma.emailVerificationToken, 'deleteMany').mockResolvedValueOnce({ count: 1 } as never);
     jest.spyOn(prisma.refreshToken, 'create').mockResolvedValueOnce({ id: 'refresh-1' } as never);
 
     const result = await service.verifyEmail({ token: 'verify-token' });
 
-    expect(result.user.isVerified).toBe(true);
     expect(result.tokens).toEqual({
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
     });
-    expect(deleteManySpy).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
+    expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'user-1' },
+      data: { isVerified: true, verifyTokenHash: null, verifyTokenExpiry: null },
+    }));
   });
 
   it('verifyEmail() with expired token throws UNAUTHORIZED', async () => {
-    jest.spyOn(prisma.emailVerificationToken, 'findFirst').mockResolvedValueOnce({
-      id: 'verify-token-id',
-      userId: 'user-1',
-      tokenHash: hashToken('verify-token'),
-      expiresAt: new Date(Date.now() - 60_000),
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValueOnce({
+      id: 'user-1',
+      isVerified: false,
+      verifyTokenHash: hashToken('verify-token'),
+      verifyTokenExpiry: new Date(Date.now() - 60_000),
     });
-    const deleteSpy = jest.spyOn(prisma.emailVerificationToken, 'delete').mockResolvedValueOnce({ id: 'verify-token-id' } as never);
+    const updateSpy = jest.spyOn(prisma.user, 'update').mockResolvedValueOnce({ id: 'user-1' } as never);
 
     await expect(service.verifyEmail({ token: 'verify-token' })).rejects.toMatchObject({
       code: 'UNAUTHORIZED',
     });
-    expect(deleteSpy).toHaveBeenCalledWith({ where: { id: 'verify-token-id' } });
+    expect(updateSpy).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+      data: { verifyTokenHash: null, verifyTokenExpiry: null },
+    });
   });
 
   it('resendVerification() for unknown email returns success without side effects', async () => {
     jest.spyOn(users, 'findByEmail').mockResolvedValueOnce(null);
-    const deleteManySpy = jest.spyOn(prisma.emailVerificationToken, 'deleteMany');
+    const updateSpy = jest.spyOn(prisma.user, 'update');
 
     const result = await service.resendVerification({ email: 'missing@example.com' });
 
     expect(result).toEqual({ success: true });
-    expect(deleteManySpy).not.toHaveBeenCalled();
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 
-  it('resendVerification() for unverified user deletes old tokens and sends new email', async () => {
+  it('resendVerification() for unverified user stores new verification token and sends email', async () => {
     jest.spyOn(users, 'findByEmail').mockResolvedValueOnce({
       id: 'user-1',
       email: 'user@example.com',
       name: 'Egor',
       isVerified: false,
+      verifyTokenHash: hashToken('old-verify-token'),
     });
-    const deleteManySpy = jest.spyOn(prisma.emailVerificationToken, 'deleteMany').mockResolvedValueOnce({ count: 1 } as never);
-    const createSpy = jest.spyOn(prisma.emailVerificationToken, 'create').mockResolvedValueOnce({ id: 'verify-1' } as never);
+    const updateSpy = jest.spyOn(prisma.user, 'update').mockResolvedValueOnce({ id: 'user-1' } as never);
     const sendSpy = jest.spyOn(notifications, 'sendVerificationEmail');
 
     const result = await service.resendVerification({ email: 'user@example.com' });
 
     expect(result).toEqual({ success: true });
-    expect(deleteManySpy).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
-    expect(createSpy).toHaveBeenCalled();
+    expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'user-1' },
+      data: expect.objectContaining({
+        verifyTokenHash: expect.any(String),
+        verifyTokenExpiry: expect.any(Date),
+      }),
+    }));
     expect(sendSpy).toHaveBeenCalled();
   });
 
@@ -422,7 +429,7 @@ describe('AuthService', () => {
     const result = await service.loginWithGoogle({ idToken: 'google-id-token' });
 
     expect(result.user.email).toBe('google@example.com');
-    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ isVerified: true }));
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ email: 'google@example.com', isVerified: true }));
     verifySpy.mockRestore();
   });
 
@@ -437,6 +444,27 @@ describe('AuthService', () => {
     verifySpy.mockRestore();
   });
 
+  it('loginWithGoogle() returns existing user', async () => {
+    const verifySpy = jest
+      .spyOn(OAuth2Client.prototype as any, 'verifyIdToken')
+      .mockImplementationOnce(async () => ({
+        getPayload: () => ({ email: 'google@example.com', name: 'Google User', sub: 'google-sub' }),
+      }));
+    jest.spyOn(users, 'findByEmail').mockResolvedValueOnce({
+      id: 'user-1',
+      email: 'google@example.com',
+      name: 'Google User',
+    isVerified: true,
+    });
+    const updateSpy = jest.spyOn(prisma.user, 'update');
+    jest.spyOn(prisma.refreshToken, 'create').mockResolvedValueOnce({ id: 'refresh-1' } as never);
+
+    const result = await service.loginWithGoogle({ idToken: 'google-id-token' });
+
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(result.user.email).toBe('google@example.com');
+    verifySpy.mockRestore();
+  });
   it('loginWithGoogle() verifies existing unverified user', async () => {
     const verifySpy = jest
       .spyOn(OAuth2Client.prototype as any, 'verifyIdToken')
@@ -467,3 +495,4 @@ describe('AuthService', () => {
     verifySpy.mockRestore();
   });
 });
+

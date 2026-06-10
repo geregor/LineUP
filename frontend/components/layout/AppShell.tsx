@@ -9,19 +9,13 @@ import { NotificationsProvider } from '@/contexts/notifications-context';
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard';
 import { ThemeProvider } from '@/contexts/theme-context';
 import { ShortcutsModal } from '@/components/ui/ShortcutsModal';
-import { CommandPalette } from '@/components/ui/CommandPalette';
 import { useKeyboardShortcuts, useSequentialShortcuts } from '@/hooks/use-keyboard-shortcuts';
-import { useApiFactory } from '@/hooks/use-api-factory';
 import { AuthStore } from '@/lib/auth-store';
 import styles from './AppShell.module.scss';
 
 function AppShellInner({ children, showWizard, onComplete }: PropsWithChildren<{ showWizard: boolean; onComplete: () => void }>) {
   const router = useRouter();
-  const { searchApi } = useApiFactory();
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const [showPalette, setShowPalette] = useState(false);
-
-  const anyOverlayOpen = showShortcuts || showPalette;
 
   const navMap = useMemo(() => ({
     'g d': () => router.push('/app/dashboard'),
@@ -33,10 +27,9 @@ function AppShellInner({ children, showWizard, onComplete }: PropsWithChildren<{
   }), [router]);
 
   const shortcuts = useMemo(() => [
-    { key: 'k', meta: true, description: 'Поиск', action: () => setShowPalette(true), disabled: anyOverlayOpen },
-    { key: '?', description: 'Показать шорткаты', action: () => setShowShortcuts(true), disabled: anyOverlayOpen },
-    { key: 'Escape', description: 'Закрыть', action: () => { setShowShortcuts(false); setShowPalette(false); }, disabled: !anyOverlayOpen },
-  ], [anyOverlayOpen]);
+    { key: '?', description: 'Показать шорткаты', action: () => setShowShortcuts(true), disabled: showShortcuts },
+    { key: 'Escape', description: 'Закрыть', action: () => setShowShortcuts(false), disabled: !showShortcuts },
+  ], [showShortcuts]);
 
   useSequentialShortcuts(navMap);
   useKeyboardShortcuts(shortcuts);
@@ -49,7 +42,6 @@ function AppShellInner({ children, showWizard, onComplete }: PropsWithChildren<{
       </div>
       {showWizard && <OnboardingWizard onComplete={onComplete} />}
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
-      {showPalette && <CommandPalette searchApi={searchApi} onClose={() => setShowPalette(false)} />}
     </>
   );
 }

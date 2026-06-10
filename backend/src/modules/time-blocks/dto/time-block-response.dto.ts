@@ -1,4 +1,4 @@
-import { TimeBlockType } from '@prisma/client';
+import { TimeBlockAvailabilityMode, TimeBlockType } from '@prisma/client';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class TimeBlockResponseDto {
@@ -35,6 +35,9 @@ export class TimeBlockResponseDto {
   @ApiProperty({ example: true })
   isActive!: boolean;
 
+  @ApiProperty({ enum: TimeBlockAvailabilityMode, example: TimeBlockAvailabilityMode.visual_only })
+  availabilityMode!: TimeBlockAvailabilityMode;
+
   @ApiProperty({ example: '2026-03-15T10:40:00Z' })
   createdAt!: string;
 
@@ -66,6 +69,9 @@ export class TimeBlockListItemDto {
 
   @ApiProperty({ example: true })
   isActive!: boolean;
+
+  @ApiProperty({ enum: TimeBlockAvailabilityMode, example: TimeBlockAvailabilityMode.visual_only })
+  availabilityMode!: TimeBlockAvailabilityMode;
 }
 
 export class TimeBlockListResponseDto {
@@ -85,6 +91,9 @@ export class TimeBlockUpdateResponseDto {
 
   @ApiProperty({ example: 'FREQ=WEEKLY;BYDAY=MO,WE,FR', nullable: true, required: false })
   repeatRule?: string | null;
+
+  @ApiProperty({ enum: TimeBlockAvailabilityMode, required: false })
+  availabilityMode?: TimeBlockAvailabilityMode;
 
   @ApiProperty({ example: '2026-03-15T10:50:00Z' })
   updatedAt!: string;

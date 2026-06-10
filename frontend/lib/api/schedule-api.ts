@@ -42,7 +42,7 @@ export class ScheduleApi {
     const token = AuthStore.getAccessToken();
     const url = `${config.apiBaseUrl}/schedule/export?format=ical&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token ?? ''}` } });
-    if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+    if (!res.ok) throw new Error(`Не удалось экспортировать расписание. Код ответа: ${res.status}`);
     const blob = await res.blob();
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);

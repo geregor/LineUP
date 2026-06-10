@@ -14,7 +14,6 @@ import { AnalyticsModule } from '../analytics/analytics.module';
 import { GoogleCalendarModule } from '../google-calendar/google-calendar.module';
 import { RecommendationsModule } from '../recommendations/recommendations.module';
 import { NotificationsModule } from '../notifications/notifications.module';
-import { SearchModule } from '../search/search.module';
 import { TagsModule } from '../tags/tags.module';
 import { AppController } from './app.controller';
 
@@ -35,7 +34,6 @@ import { AppController } from './app.controller';
     RecommendationsModule,
     GoogleCalendarModule,
     NotificationsModule,
-    SearchModule,
     TagsModule,
   ],
 })

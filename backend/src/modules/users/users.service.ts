@@ -18,14 +18,14 @@ export class UsersService {
       data: {
         email: input.email,
         passwordHash: input.passwordHash,
+        isVerified: input.isVerified ?? false,
         name: input.name,
         timezone: input.timezone,
-        isVerified: input.isVerified,
       },
     });
   }
 
-  updateMe(userId: string, input: Partial<{ name: string; timezone: string; notificationsEnabled: boolean; notificationHoursBefore: number; preferredDayStart: Date | null; preferredDayEnd: Date | null }>) {
+  updateMe(userId: string, input: Partial<{ name: string; timezone: string; notificationsEnabled: boolean; preferredDayStart: Date; preferredDayEnd: Date }>) {
     return this.prisma.user.update({
       where: { id: userId },
       data: input,

@@ -19,7 +19,7 @@ export class CreateTaskDto {
   @ApiPropertyOptional({ example: '2026-04-20T09:00:00Z', description: 'Желаемое время начала, ISO 8601' })
   @IsOptional()
   @IsDateString()
-  preferredStart?: string;
+  actualStart?: string;
 
   @ApiPropertyOptional({ example: 180, minimum: 1, description: 'Не требуется для подзадач' })
   @IsOptional()

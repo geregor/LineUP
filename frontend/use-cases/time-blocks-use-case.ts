@@ -21,6 +21,7 @@ export class TimeBlocksUseCase {
     repeatRule?: string | null;
     isFixed: boolean;
     isActive: boolean;
+    availabilityMode?: 'visual_only' | 'blocks_time' | 'allows_tasks';
   }) {
     return this.timeBlocksApi.create(input);
   }
@@ -37,6 +38,7 @@ export class TimeBlocksUseCase {
       repeatRule: string | null;
       isFixed: boolean;
       isActive: boolean;
+      availabilityMode: 'visual_only' | 'blocks_time' | 'allows_tasks';
     }>,
   ) {
     return this.timeBlocksApi.update(id, input);

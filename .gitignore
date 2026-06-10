@@ -40,11 +40,16 @@ backend/prisma/dev.db-journal
 
 # Local task tracking
 .todo
+.tmp_*.txt
 
 # Design assets / screenshots (not source code)
 design2_extracted/
+local-design-assets/
 *.png
 *.jpg
 *.jpeg
 *.jsx.txt
+!frontend/public/**/*.png
+!frontend/public/**/*.jpg
+!frontend/public/**/*.jpeg
 docs/.obsidian/

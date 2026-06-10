@@ -92,15 +92,12 @@ export class AuthService {
     // Always return success to avoid user enumeration
     if (!user) return { success: true };
 
-    // Invalidate any previous reset tokens for this user
-    await this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
-
     const rawToken = crypto.randomBytes(32).toString('hex');
-    await this.prisma.passwordResetToken.create({
+    await this.prisma.user.update({
+      where: { id: user.id },
       data: {
-        userId: user.id,
-        tokenHash: this.hashToken(rawToken),
-        expiresAt: new Date(Date.now() + 3_600_000), // 1 hour
+        passwordResetTokenHash: this.hashToken(rawToken),
+        passwordResetTokenExpiry: new Date(Date.now() + 3_600_000), // 1 hour
       },
     });
 
@@ -116,20 +113,23 @@ export class AuthService {
 
   async verifyEmail(input: { token: string }): Promise<{ user: User; tokens: { accessToken: string; refreshToken: string } }> {
     const tokenHash = this.hashToken(input.token);
-    const record = await this.prisma.emailVerificationToken.findFirst({ where: { tokenHash } });
+    const record = await this.prisma.user.findFirst({ where: { verifyTokenHash: tokenHash } });
 
-    if (!record || record.expiresAt < new Date()) {
-      if (record) await this.prisma.emailVerificationToken.delete({ where: { id: record.id } });
+    if (!record || !record.verifyTokenExpiry || record.verifyTokenExpiry < new Date()) {
+      if (record) {
+        await this.prisma.user.update({
+          where: { id: record.id },
+          data: { verifyTokenHash: null, verifyTokenExpiry: null },
+        });
+      }
       throw new ApiError('UNAUTHORIZED', 'Invalid or expired verification link');
     }
 
     const [user, tokens] = await this.prisma.$transaction(async (tx) => {
       const updatedUser = await tx.user.update({
-        where: { id: record.userId },
-        data: { isVerified: true },
+        where: { id: record.id },
+        data: { isVerified: true, verifyTokenHash: null, verifyTokenExpiry: null },
       });
-
-      await tx.emailVerificationToken.deleteMany({ where: { userId: record.userId } });
 
       return [
         updatedUser,
@@ -144,7 +144,6 @@ export class AuthService {
     const user = await this.users.findByEmail(input.email);
     if (!user || user.isVerified) return { success: true };
 
-    await this.prisma.emailVerificationToken.deleteMany({ where: { userId: user.id } });
     await this.issueVerificationEmail(user);
     return { success: true };
   }
@@ -155,18 +154,25 @@ export class AuthService {
     }
 
     const tokenHash = this.hashToken(input.token);
-    const record = await this.prisma.passwordResetToken.findFirst({ where: { tokenHash } });
+    const record = await this.prisma.user.findFirst({ where: { passwordResetTokenHash: tokenHash } });
 
-    if (!record || record.expiresAt < new Date()) {
-      if (record) await this.prisma.passwordResetToken.delete({ where: { id: record.id } });
+    if (!record || !record.passwordResetTokenExpiry || record.passwordResetTokenExpiry < new Date()) {
+      if (record) {
+        await this.prisma.user.update({
+          where: { id: record.id },
+          data: { passwordResetTokenHash: null, passwordResetTokenExpiry: null },
+        });
+      }
       throw new ApiError('UNAUTHORIZED', 'Invalid or expired reset token');
     }
 
     const passwordHash = await bcrypt.hash(input.password, 10);
     await Promise.all([
-      this.prisma.user.update({ where: { id: record.userId }, data: { passwordHash } }),
-      this.prisma.passwordResetToken.delete({ where: { id: record.id } }),
-      this.prisma.refreshToken.deleteMany({ where: { userId: record.userId } }),
+      this.prisma.user.update({
+        where: { id: record.id },
+        data: { passwordHash, passwordResetTokenHash: null, passwordResetTokenExpiry: null },
+      }),
+      this.prisma.refreshToken.deleteMany({ where: { userId: record.id } }),
     ]);
 
     return { success: true };
@@ -246,11 +252,11 @@ export class AuthService {
 
   private async issueVerificationEmail(user: User): Promise<void> {
     const rawToken = crypto.randomBytes(32).toString('hex');
-    await this.prisma.emailVerificationToken.create({
+    await this.prisma.user.update({
+      where: { id: user.id },
       data: {
-        userId: user.id,
-        tokenHash: this.hashToken(rawToken),
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        verifyTokenHash: this.hashToken(rawToken),
+        verifyTokenExpiry: new Date(Date.now() + 24 * 60 * 60 * 1000),
       },
     });
 

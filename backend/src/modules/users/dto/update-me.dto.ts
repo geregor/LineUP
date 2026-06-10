@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, Matches } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateMeDto {
@@ -17,13 +17,6 @@ export class UpdateMeDto {
   @IsBoolean()
   notificationsEnabled?: boolean;
 
-  @ApiPropertyOptional({ example: 24, description: 'За сколько часов до дедлайна отправлять напоминание' })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(168)
-  notificationHoursBefore?: number;
-
   @ApiPropertyOptional({ example: '07:00:00', description: 'HH:mm:ss' })
   @IsOptional()
   @IsString()
@@ -36,4 +29,3 @@ export class UpdateMeDto {
   @Matches(/^\d{2}:\d{2}:\d{2}$/)
   preferredDayEnd?: string;
 }
-

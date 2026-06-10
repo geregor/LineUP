@@ -32,7 +32,6 @@ const SECTIONS = [
   {
     title: 'Общие',
     rows: [
-      { keys: ['Cmd', 'K'], then: false, desc: 'Открыть поиск' },
       { keys: ['?'], then: false, desc: 'Показать шорткаты' },
       { keys: ['Esc'], then: false, desc: 'Закрыть / отменить' },
     ],

@@ -11,6 +11,7 @@ import { Sk } from '@/components/ui/Skeleton';
 import { TagBadge } from '@/components/ui/TagBadge';
 import CreateTaskModal from '@/components/tasks/CreateTaskModal';
 import TaskDetailPanel from '@/components/tasks/TaskDetailPanel';
+import { getReadableApiError } from '@/lib/api-error';
 import styles from './page.module.scss';
 
 /* ─── helpers ─────────────────────────────────────────────────── */
@@ -372,7 +373,7 @@ export default function TasksPage() {
       setTasks(res.items);
       setNextCursor(res.nextCursor);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось загрузить задачи');
+      setError(getReadableApiError(e, 'Не удалось загрузить задачи.'));
     } finally {
       setLoading(false);
     }
@@ -772,7 +773,7 @@ export default function TasksPage() {
         allTags={allTags}
         tagsApi={tagsApi}
         tasksUseCase={useCase}
-        onTaskSaved={() => void load()}
+        onTaskSaved={load}
         onTagCreated={(tag) => setAllTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))}
         onClose={() => setShowModal(false)}
         editingTask={editingTask}

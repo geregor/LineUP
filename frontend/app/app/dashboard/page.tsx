@@ -201,7 +201,7 @@ function MobileDashboard({
   const timeBlockById = new Map(timeBlocks.map((block) => [block.id, block]));
   const currentTask = currentState?.entry.taskId ? taskById.get(currentState.entry.taskId) : null;
   const currentTimeBlock = currentState?.entry.timeBlockId ? timeBlockById.get(currentState.entry.timeBlockId) : null;
-  const activeRecommendations = recommendations.filter((r) => !r.isApplied).slice(0, 2);
+  const activeRecommendations = recommendations.filter((r) => !r.status).slice(0, 2);
 
   // Approximate free minutes today: 8h workday minus busy entries
   const busyMin = todayEntries.reduce((sum, e) => {
@@ -657,7 +657,7 @@ export default function DashboardPage() {
   const nowState = currentOrNextEntry(entries, now);
   const nowTask = nowState?.entry.taskId ? taskById.get(nowState.entry.taskId) : null;
   const todayAnalytics = analytics?.days[todayIdx] ?? null;
-  const unresolvedRecommendations = recommendations.filter((item) => !item.isApplied).slice(0, 3);
+  const unresolvedRecommendations = recommendations.filter((item) => !item.status).slice(0, 3);
   const taskEntriesToday = todayAnalytics?.taskMinutes ?? 0;
   const fixedEntriesToday = todayAnalytics?.occupiedMinutes ?? 0;
   const upcoming = tasks
@@ -715,6 +715,11 @@ export default function DashboardPage() {
             {unplacedTotal > 0 ? 'задач пока не встроены в расписание' : 'критичных проблем расписания нет'}
           </div>
           {unplaced[0] && <div className={styles.problemHint}>Ближайшая: {unplaced[0].title}</div>}
+          {unplacedTotal > 0 && (
+            <Link className={styles.smallActionLink} href="/app/planner?focus=conflicts">
+              Разобрать конфликт
+            </Link>
+          )}
         </div>
 
         <div className={styles.commandCard}>

@@ -3,6 +3,7 @@
   display: flex;
   flex-direction: column;
   min-height: 100%;
+  min-width: 0;
 }
 
 .topBar {
@@ -33,6 +34,7 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 
 /* ─── Search ──────────────────────────────────────────────── */
@@ -334,6 +336,9 @@
   border-radius: 16px;
   box-shadow: var(--shadow);
   overflow: hidden;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* ─── Loading / empty ─────────────────────────────────────── */
@@ -600,6 +605,7 @@
 .actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   opacity: 0;
   transition: opacity 120ms;
@@ -950,6 +956,107 @@
 }
 
 /* ─── Responsive ──────────────────────────────────────────── */
+
+@media (max-width: 1400px) and (min-width: 901px) {
+  .content {
+    padding: 20px 16px;
+  }
+
+  .filterBar {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .statusTabs,
+  .filterRight {
+    width: 100%;
+  }
+
+  .statusTabs {
+    justify-content: flex-start;
+    max-width: fit-content;
+  }
+
+  .filterRight {
+    display: grid;
+    grid-template-columns: minmax(260px, max-content) minmax(180px, 1fr) minmax(160px, 1fr);
+    gap: 10px;
+    margin-left: 0;
+  }
+
+  .priorityFilter {
+    min-width: 0;
+  }
+
+  .sortSelect {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .table {
+    table-layout: fixed;
+  }
+
+  .table th,
+  .table td {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .thCheck,
+  .tdCheck {
+    width: 34px;
+    padding-left: 12px !important;
+  }
+
+  .thTitle {
+    min-width: 0;
+  }
+
+  .thStatus {
+    width: 112px;
+  }
+
+  .thPriority {
+    width: 104px;
+  }
+
+  .thDeadline {
+    width: 106px;
+  }
+
+  .thDuration,
+  .tdDuration {
+    display: none;
+  }
+
+  .thActions {
+    width: 92px;
+  }
+
+  .tdTitle,
+  .tdTitleInner {
+    min-width: 0;
+  }
+
+  .taskTitleBtn,
+  .taskDesc {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .statusBadge,
+  .priorityBadge {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .actions {
+    opacity: 1;
+  }
+}
 
 /* ── Mobile tasks view ── */
 .mobilePage { display: none; }

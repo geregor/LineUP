@@ -2,13 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from './notifications.service';
-import { EodRescheduleService, getLocalHour } from '../schedule/eod-reschedule.service';
 import { GoogleCalendarService } from '../google-calendar/google-calendar.service';
 import { EntryType, NotificationChannel, NotificationStatus, NotificationType, TaskStatus } from '@prisma/client';
 
 const OVERLOAD_THRESHOLD = 80; // percent of day
 const OVERLOAD_MIN_DAYS = 3;   // how many days must be overloaded to trigger warning
 const DAY_MINUTES = 24 * 60;   // 1440
+const DEADLINE_REMINDER_HOURS_BEFORE = 24;
 
 @Injectable()
 export class NotificationsScheduler {
@@ -17,28 +17,8 @@ export class NotificationsScheduler {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
-    private readonly eodReschedule: EodRescheduleService,
     private readonly googleCalendar: GoogleCalendarService,
   ) {}
-
-  @Cron(CronExpression.EVERY_HOUR)
-  async checkEndOfDay() {
-    this.logger.log('Running EOD reschedule check...');
-    const now = new Date();
-
-    const users = await this.prisma.user.findMany({
-      where: { notificationsEnabled: true },
-      select: { id: true, email: true, name: true, timezone: true, lastEodRescheduleDate: true },
-    });
-
-    for (const user of users) {
-      const tz = user.timezone ?? 'UTC';
-      if (getLocalHour(now, tz) !== 0) continue;
-      await this.eodReschedule.runForUser(user).catch((err) => {
-        this.logger.error(`EOD reschedule error for ${user.email}: ${String(err)}`);
-      });
-    }
-  }
 
   @Cron(CronExpression.EVERY_HOUR)
   async renewExpiringWatches() {
@@ -54,7 +34,7 @@ export class NotificationsScheduler {
 
     const users = await this.prisma.user.findMany({
       where: { notificationsEnabled: true },
-      select: { id: true, email: true, name: true, notificationHoursBefore: true },
+      select: { id: true, email: true, name: true },
     });
 
     await Promise.all(users.map((user) => this.processUserDeadlines(user)));
@@ -215,14 +195,9 @@ export class NotificationsScheduler {
     }
   }
 
-  private async processUserDeadlines(user: {
-    id: string;
-    email: string;
-    name: string;
-    notificationHoursBefore: number;
-  }) {
+  private async processUserDeadlines(user: { id: string; email: string; name: string }) {
     const now = new Date();
-    const windowEnd = new Date(now.getTime() + user.notificationHoursBefore * 60 * 60 * 1000);
+    const windowEnd = new Date(now.getTime() + DEADLINE_REMINDER_HOURS_BEFORE * 60 * 60 * 1000);
 
     const tasks = await this.prisma.task.findMany({
       where: {

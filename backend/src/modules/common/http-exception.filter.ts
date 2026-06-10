@@ -35,7 +35,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         typeof response?.message === 'string'
           ? response.message
           : Array.isArray(response?.message)
-            ? 'Invalid request body'
+            ? 'Проверьте введённые данные'
             : exception.message;
 
       const details = Array.isArray(response?.message)
@@ -60,7 +60,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       error: {
         code: 'INTERNAL_ERROR',
-        message: 'Internal server error',
+        message: 'Внутренняя ошибка сервера',
         details: [],
       },
     });

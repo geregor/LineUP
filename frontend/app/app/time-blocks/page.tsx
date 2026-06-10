@@ -9,6 +9,7 @@ import { TimeBlocksUseCase } from '@/use-cases/time-blocks-use-case';
 import { TimeBlock } from '@/types/api';
 import { Sk } from '@/components/ui/Skeleton';
 import { BLOCK_COLOR_PRESETS } from '@/lib/time-block-utils';
+import { getReadableApiError } from '@/lib/api-error';
 import styles from './page.module.scss';
 
 /* ─── constants ───────────────────────────────────────────── */
@@ -31,7 +32,6 @@ const REPEAT_PRESETS = [
   { value: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR',   label: 'По будням' },
   { value: 'FREQ=WEEKLY;BYDAY=SA,SU',             label: 'По выходным' },
   { value: 'FREQ=WEEKLY',                         label: 'Еженедельно' },
-  { value: '__custom__',                          label: 'Своё правило…' },
 ];
 
 function describeRepeat(rule: string | null): string {
@@ -39,6 +39,12 @@ function describeRepeat(rule: string | null): string {
   const preset = REPEAT_PRESETS.find((p) => p.value === rule && p.value !== '__custom__');
   if (preset) return preset.label;
   return 'Повторяется';
+}
+
+function describeAvailabilityMode(mode: TimeBlock['availabilityMode'] | undefined): string {
+  if (mode === 'blocks_time') return 'Блокирует задачи';
+  if (mode === 'allows_tasks') return 'Рабочая зона';
+  return 'Не блокирует';
 }
 
 function fmtTime(iso: string): string {
@@ -87,6 +93,7 @@ export default function TimeBlocksPage() {
   const [fRepeatCustom, setFRepeatCustom] = useState('');
   const [fFixed, setFFixed]         = useState(true);
   const [fActive, setFActive]       = useState(true);
+  const [fAvailabilityMode, setFAvailabilityMode] = useState<TimeBlock['availabilityMode']>('visual_only');
   const [fColor, setFColor]         = useState('');
 
   const [deletingIds, setDeletingIds] = useState<string[] | null>(null);
@@ -104,7 +111,7 @@ export default function TimeBlocksPage() {
       const res = await useCase.list();
       setBlocks(res.items);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось загрузить блоки');
+      setError(getReadableApiError(e, 'Не удалось загрузить блоки.'));
     } finally {
       setLoading(false);
     }
@@ -154,7 +161,7 @@ export default function TimeBlocksPage() {
     setFTitle(''); setFDesc(''); setFType('work');
     setFStart(''); setFEnd('');
     setFRepeatPreset(''); setFRepeatCustom('');
-    setFFixed(true); setFActive(true); setFColor('');
+    setFFixed(true); setFActive(true); setFAvailabilityMode('visual_only'); setFColor('');
     setFormError(null); setShowModal(true);
   }
 
@@ -169,15 +176,13 @@ export default function TimeBlocksPage() {
     if (preset) {
       setFRepeatPreset(preset.value);
       setFRepeatCustom('');
-    } else if (block.repeatRule) {
-      setFRepeatPreset('__custom__');
-      setFRepeatCustom(block.repeatRule);
     } else {
       setFRepeatPreset('');
-      setFRepeatCustom('');
+      setFRepeatCustom(block.repeatRule ?? '');
     }
     setFFixed(block.isFixed);
     setFActive(block.isActive);
+    setFAvailabilityMode(block.availabilityMode ?? 'visual_only');
     setFColor(block.color ?? '');
     setFormError(null); setShowModal(true);
   }
@@ -196,6 +201,7 @@ export default function TimeBlocksPage() {
         repeatRule:  resolveRepeatRule(),
         isFixed:     fFixed,
         isActive:    fActive,
+        availabilityMode: fAvailabilityMode,
         color:       fColor || null,
       };
       if (editingBlock) {
@@ -206,7 +212,7 @@ export default function TimeBlocksPage() {
       setShowModal(false);
       await load();
     } catch (e) {
-      setFormError(e instanceof Error ? e.message : 'Не удалось сохранить блок');
+      setFormError(getReadableApiError(e, 'Не удалось сохранить блок.'));
     } finally {
       setFormSaving(false);
     }
@@ -506,6 +512,9 @@ export default function TimeBlocksPage() {
                       <td className={styles.tdFlags}>
                         <div className={styles.flags}>
                           {block.isFixed && <span className={styles.flagFixed}>Фиксирован</span>}
+                          <span className={block.availabilityMode === 'blocks_time' ? styles.flagFixed : styles.flagInactive}>
+                            {describeAvailabilityMode(block.availabilityMode)}
+                          </span>
                           {!block.isActive && <span className={styles.flagInactive}>Отключён</span>}
                         </div>
                       </td>
@@ -634,19 +643,6 @@ export default function TimeBlocksPage() {
                 </select>
               </div>
 
-              {fRepeatPreset === '__custom__' && (
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>RRULE строка</label>
-                  <input
-                    className={styles.formInput}
-                    type="text"
-                    value={fRepeatCustom}
-                    onChange={(e) => setFRepeatCustom(e.target.value)}
-                    placeholder="FREQ=WEEKLY;BYDAY=MO,WE,FR"
-                  />
-                </div>
-              )}
-
               <div className={styles.checkRow}>
                 <label className={styles.checkLabel}>
                   <input type="checkbox" className={styles.checkInput} checked={fFixed} onChange={(e) => setFFixed(e.target.checked)} />
@@ -656,6 +652,19 @@ export default function TimeBlocksPage() {
                   <input type="checkbox" className={styles.checkInput} checked={fActive} onChange={(e) => setFActive(e.target.checked)} />
                   Активен
                 </label>
+              </div>
+
+              <div className={styles.formGroup}>
+                <label className={styles.formLabel}>Влияние на задачи</label>
+                <select
+                  className={styles.formSelect}
+                  value={fAvailabilityMode}
+                  onChange={(e) => setFAvailabilityMode(e.target.value as TimeBlock['availabilityMode'])}
+                >
+                  <option value="visual_only">Не блокирует задачи</option>
+                  <option value="blocks_time">Блокирует задачи</option>
+                  <option value="allows_tasks">Рабочая зона без расширения рабочего времени</option>
+                </select>
               </div>
 
               <div className={styles.formActions}>
@@ -722,6 +731,9 @@ function MobileBlockCard({ block, onEdit, onToggle }: { block: TimeBlock; onEdit
             ↻ {describeRepeat(block.repeatRule)}
           </span>
         )}
+        <span className={styles.mobileCardRepeatBadge} style={{ background: block.availabilityMode === 'blocks_time' ? '#EF444422' : color + '14', color: block.availabilityMode === 'blocks_time' ? '#EF4444' : color }}>
+          {describeAvailabilityMode(block.availabilityMode)}
+        </span>
       </span>
       <span
         className={`${styles.mobileToggle}${block.isActive ? ' ' + styles.mobileToggleOn : ''}`}

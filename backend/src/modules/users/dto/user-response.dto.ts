@@ -16,17 +16,11 @@ export class UserResponseDto {
   @ApiProperty({ example: true })
   notificationsEnabled!: boolean;
 
-  @ApiProperty({ example: 24 })
-  notificationHoursBefore!: number;
-
   @ApiProperty({ example: '07:00:00', nullable: true })
   preferredDayStart!: string | null;
 
   @ApiProperty({ example: '22:00:00', nullable: true })
   preferredDayEnd!: string | null;
-
-  @ApiProperty({ example: '2026-05-04', nullable: true })
-  lastEodRescheduleDate!: string | null;
 
   @ApiProperty({ example: '2026-03-15T09:00:00Z' })
   createdAt!: string;
@@ -48,9 +42,6 @@ export class UserMeUpdateResponseDto {
   @ApiProperty({ example: true })
   notificationsEnabled!: boolean;
 
-  @ApiProperty({ example: 24 })
-  notificationHoursBefore!: number;
-
   @ApiProperty({ example: '07:00:00', nullable: true })
   preferredDayStart!: string | null;
 
@@ -60,4 +51,3 @@ export class UserMeUpdateResponseDto {
   @ApiProperty({ example: '2026-03-15T10:05:00Z' })
   updatedAt!: string;
 }
-

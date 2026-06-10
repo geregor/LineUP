@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { EntrySource, EntryType, Prisma, TaskStatus, TimeBlockType } from '@prisma/client';
+import { EntrySource, EntryType, Prisma, TaskStatus, TimeBlockAvailabilityMode, TimeBlockType } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
@@ -25,7 +25,7 @@ type TaskCandidate = {
   priority: number;
   durationMin: number;
   deadline: Date | null;
-  preferredStart: Date | null;
+  actualStart: Date | null;
   createdAt: Date;
   dependencies: Array<{ id: string; title: string; status: TaskStatus }>;
 };
@@ -44,6 +44,7 @@ type ExpandedBlock = {
   id: string;
   title: string;
   type: TimeBlockType;
+  availabilityMode: TimeBlockAvailabilityMode;
   color: string | null;
   start: Date;
   end: Date;
@@ -74,16 +75,6 @@ type PlanningImpact = {
   movedTasks: number;
 };
 
-type SnapshotItemRecord = {
-  taskId: string | null;
-  timeBlockId: string | null;
-  entryType: EntryType;
-  startTime: Date;
-  endTime: Date;
-  status: Prisma.ScheduleEntryCreateManyInput['status'];
-  source: Prisma.ScheduleEntryCreateManyInput['source'];
-  isLocked: boolean;
-};
 
 const SLOT_MINUTES = 15;
 
@@ -172,6 +163,8 @@ export class ScheduleService {
       throw new ApiError('VALIDATION_ERROR', 'Schedule entry end must be later than start');
     }
 
+    await this.assertManualPlacementAllowed(userId, entry.id, nextStart, nextEnd);
+
     const scheduledMinutes = Math.max(15, Math.round((nextEnd.getTime() - nextStart.getTime()) / 60000));
 
     const [updatedEntry] = await this.prisma.$transaction([
@@ -185,7 +178,7 @@ export class ScheduleService {
       this.prisma.task.update({
         where: { id: entry.taskId },
         data: {
-          preferredStart: nextStart,
+          actualStart: nextStart,
           durationMin: scheduledMinutes,
           scheduledMinutes,
           status: TaskStatus.scheduled,
@@ -194,6 +187,59 @@ export class ScheduleService {
     ]);
 
     return updatedEntry;
+  }
+
+  private async assertManualPlacementAllowed(userId: string, entryId: string, nextStart: Date, nextEnd: Date) {
+    const [timeBlocks, user, overlappingTasks] = await Promise.all([
+      this.prisma.timeBlock.findMany({
+        where: {
+          userId,
+          isActive: true,
+          OR: [
+            { repeatRule: { not: null } },
+            { AND: [{ endTime: { gt: nextStart } }, { startTime: { lt: nextEnd } }] },
+          ],
+        },
+        orderBy: { startTime: 'asc' },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          timezone: true,
+          preferredDayStart: true,
+          preferredDayEnd: true,
+        },
+      }),
+      this.prisma.scheduleEntry.findMany({
+        where: {
+          userId,
+          id: { not: entryId },
+          entryType: EntryType.task,
+          AND: [{ endTime: { gt: nextStart } }, { startTime: { lt: nextEnd } }],
+        },
+      }),
+    ]);
+
+    if (overlappingTasks.length > 0) {
+      throw new ApiError('CONFLICT', 'Выбранное время пересекается с другой задачей');
+    }
+
+    const workHours = this.resolveWorkHours(user);
+    const expandedBlocks = this.expandBlocks(timeBlocks, nextStart, nextEnd);
+    const availabilityWindows = this.buildAvailabilityWindows(expandedBlocks, nextStart, nextEnd, workHours);
+    const fitsAvailability = availabilityWindows.some((window) => nextStart >= window.start && nextEnd <= window.end);
+
+    if (!fitsAvailability) {
+      const blockingBlock = expandedBlocks.find((block) =>
+        this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && nextEnd > block.start && nextStart < block.end,
+      );
+      throw new ApiError(
+        'CONFLICT',
+        blockingBlock
+          ? `Выбранное время пересекается с блокирующим блоком "${blockingBlock.title}"`
+          : 'Выбранное время выходит за рабочие часы профиля',
+      );
+    }
   }
 
   async rebuild(
@@ -260,12 +306,12 @@ export class ScheduleService {
           priority: task.priority,
           durationMin: task.durationMin,
           deadline: task.deadline,
-          preferredStart: task.preferredStart,
+          actualStart: task.actualStart,
           createdAt: task.createdAt,
           dependencies,
         });
       } else {
-        const anchor = task.preferredStart ?? from;
+        const anchor = task.actualStart ?? from;
         const anchorEnd = new Date(anchor.getTime() + task.durationMin * 60_000);
         const occurrences = this.expandOccurrences(anchor, anchorEnd, task.repeatRule, from, to);
         for (const occ of occurrences) {
@@ -275,7 +321,7 @@ export class ScheduleService {
             priority: task.priority,
             durationMin: task.durationMin,
             deadline: task.deadline,
-            preferredStart: occ.start,
+            actualStart: occ.start,
             createdAt: task.createdAt,
             dependencies,
           });
@@ -284,17 +330,17 @@ export class ScheduleService {
     }
 
     const sortedTasks = [...taskCandidates].sort((left, right) => {
+      if (!!left.actualStart !== !!right.actualStart) return left.actualStart ? -1 : 1;
+      if (left.actualStart && right.actualStart) {
+        const preferredDiff = left.actualStart.getTime() - right.actualStart.getTime();
+        if (preferredDiff !== 0) return preferredDiff;
+      }
       if (!!left.deadline !== !!right.deadline) return left.deadline ? -1 : 1;
       if (left.deadline && right.deadline) {
         const deadlineDiff = left.deadline.getTime() - right.deadline.getTime();
         if (deadlineDiff !== 0) return deadlineDiff;
       }
       if (right.priority !== left.priority) return right.priority - left.priority;
-      if (!!left.preferredStart !== !!right.preferredStart) return left.preferredStart ? -1 : 1;
-      if (left.preferredStart && right.preferredStart) {
-        const preferredDiff = left.preferredStart.getTime() - right.preferredStart.getTime();
-        if (preferredDiff !== 0) return preferredDiff;
-      }
       return left.createdAt.getTime() - right.createdAt.getTime();
     });
 
@@ -336,7 +382,7 @@ export class ScheduleService {
           ? new Date(Math.max(...depEndTimes.map((d) => d.getTime()), from.getTime()))
           : from;
 
-        if (workHourWindows && this.hasPreferredStartOutsideWorkHours(task, workHourWindows, from, to)) {
+        if (workHourWindows && this.hasPreferredIntervalOutsideWorkHours(task, workHourWindows, from, to)) {
           conflicts.push(task.title);
           conflictDetails.push(this.buildOutsideWorkHoursConflict(task, workHourWindows));
           continue;
@@ -381,13 +427,15 @@ export class ScheduleService {
       isLocked: true,
     }));
 
-    const seenTaskIds = new Set<string>();
-    const uniqueTaskEntries = scheduledEntries.filter((entry) => {
-      if (!entry.taskId || seenTaskIds.has(entry.taskId)) return false;
-      seenTaskIds.add(entry.taskId);
-      return true;
-    });
-    const scheduledTaskIds = new Set(uniqueTaskEntries.map((entry) => entry.taskId!).filter(Boolean));
+    const scheduledMinutesByTaskId = new Map<string, number>();
+    for (const entry of scheduledEntries) {
+      if (!entry.taskId) continue;
+      const minutes = Math.round(
+        (new Date(entry.endTime).getTime() - new Date(entry.startTime).getTime()) / 60000,
+      );
+      scheduledMinutesByTaskId.set(entry.taskId, (scheduledMinutesByTaskId.get(entry.taskId) ?? 0) + minutes);
+    }
+    const scheduledTaskIds = new Set(scheduledMinutesByTaskId.keys());
     const candidateTaskIds = [...new Set(taskCandidates.map((task) => task.id))];
     const unscheduledCandidateTaskIds = candidateTaskIds.filter((taskId) => !scheduledTaskIds.has(taskId));
 
@@ -415,14 +463,12 @@ export class ScheduleService {
             }),
           ]
         : []),
-      ...uniqueTaskEntries.map((entry) =>
+      ...[...scheduledMinutesByTaskId.entries()].map(([taskId, scheduledMinutes]) =>
         this.prisma.task.update({
-          where: { id: entry.taskId! },
+          where: { id: taskId },
           data: {
             status: TaskStatus.scheduled,
-            scheduledMinutes: Math.round(
-              (new Date(entry.endTime).getTime() - new Date(entry.startTime).getTime()) / 60000,
-            ),
+            scheduledMinutes,
           },
         }),
       ),
@@ -476,95 +522,78 @@ export class ScheduleService {
       orderBy: { startTime: 'asc' },
     });
 
-    return this.prisma.$transaction(async (tx) => {
-      await tx.scheduleSnapshot.deleteMany({ where: { userId } });
+    const snapshotGroupId = randomUUID();
+    const snapshotCreatedAt = new Date();
 
-      const snapshot = await tx.scheduleSnapshot.create({
-        data: {
-          id: randomUUID(),
-          userId,
-          createdByAction,
-        },
-      });
+    await this.prisma.$transaction([
+      this.prisma.scheduleSnapshotItem.deleteMany({ where: { userId } }),
+      ...(entries.length > 0
+        ? [
+            this.prisma.scheduleSnapshotItem.createMany({
+              data: entries.map((entry) => ({
+                id: randomUUID(),
+                userId,
+                snapshotGroupId,
+                createdByAction,
+                snapshotCreatedAt,
+                taskId: entry.taskId,
+                timeBlockId: entry.timeBlockId,
+                entryType: entry.entryType,
+                startTime: entry.startTime,
+                endTime: entry.endTime,
+                status: entry.status,
+                source: entry.source,
+                isLocked: entry.isLocked,
+              })),
+            }),
+          ]
+        : []),
+    ]);
 
-      if (entries.length > 0) {
-        await tx.scheduleSnapshotItem.createMany({
-          data: entries.map((entry) => ({
-            id: randomUUID(),
-            snapshotId: snapshot.id,
-            taskId: entry.taskId,
-            timeBlockId: entry.timeBlockId,
-            entryType: entry.entryType,
-            startTime: entry.startTime,
-            endTime: entry.endTime,
-            status: entry.status,
-            source: entry.source,
-            isLocked: entry.isLocked,
-          })),
-        });
-      }
-
-      return {
-        id: snapshot.id,
-        createdByAction: snapshot.createdByAction,
-        createdAt: snapshot.createdAt.toISOString(),
-        itemsCount: entries.length,
-      };
-    });
+    return {
+      id: snapshotGroupId,
+      createdByAction,
+      createdAt: snapshotCreatedAt.toISOString(),
+      itemsCount: entries.length,
+    };
   }
 
   async listSnapshots(userId: string) {
-    const snapshots = (await this.prisma.scheduleSnapshot.findMany({
+    const groups = await this.prisma.scheduleSnapshotItem.groupBy({
+      by: ['snapshotGroupId', 'createdByAction', 'snapshotCreatedAt'],
       where: { userId },
-      include: {
-        _count: {
-          select: { items: true },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    })) as Array<{
-      id: string;
-      createdByAction: string;
-      createdAt: Date;
-      _count: { items: number };
-    }>;
+      _count: { _all: true },
+      orderBy: { snapshotCreatedAt: 'desc' },
+    });
 
-    return snapshots.map<SnapshotSummary>((snapshot) => ({
-      id: snapshot.id,
-      createdByAction: snapshot.createdByAction,
-      createdAt: snapshot.createdAt.toISOString(),
-      itemsCount: snapshot._count.items,
+    return groups.map<SnapshotSummary>((g) => ({
+      id: g.snapshotGroupId,
+      createdByAction: g.createdByAction,
+      createdAt: g.snapshotCreatedAt.toISOString(),
+      itemsCount: g._count._all,
     }));
   }
 
   async restoreSnapshot(userId: string, snapshotId: string) {
-    const snapshot = (await this.prisma.scheduleSnapshot.findFirst({
-      where: { id: snapshotId, userId },
-      include: {
-        items: {
-          orderBy: { startTime: 'asc' },
-        },
-      },
-    })) as
-      | {
-          id: string;
-          createdAt: Date;
-          items: SnapshotItemRecord[];
-        }
-      | null;
+    const items = await this.prisma.scheduleSnapshotItem.findMany({
+      where: { snapshotGroupId: snapshotId, userId },
+      orderBy: { startTime: 'asc' },
+    });
 
-    if (!snapshot) {
+    const anchor = await this.prisma.scheduleSnapshotItem.findFirst({ where: { userId } });
+    if (!anchor || anchor.snapshotGroupId !== snapshotId) {
       throw new ApiError('NOT_FOUND', 'Schedule snapshot not found');
     }
 
-    const taskIdsInSnapshot = [...new Set(snapshot.items.map((item: SnapshotItemRecord) => item.taskId).filter(Boolean))] as string[];
+    const snapshotCreatedAt = anchor.snapshotCreatedAt;
+    const taskIdsInSnapshot = [...new Set(items.map((item) => item.taskId).filter(Boolean))] as string[];
 
     await this.prisma.$transaction(async (tx) => {
       await tx.scheduleEntry.deleteMany({ where: { userId } });
 
-      if (snapshot.items.length > 0) {
+      if (items.length > 0) {
         await tx.scheduleEntry.createMany({
-          data: snapshot.items.map((item) => ({
+          data: items.map((item) => ({
             id: randomUUID(),
             userId,
             taskId: item.taskId,
@@ -581,31 +610,25 @@ export class ScheduleService {
 
       await tx.task.updateMany({
         where: { userId, status: TaskStatus.scheduled },
-        data: {
-          status: TaskStatus.pending,
-          scheduledMinutes: 0,
-        },
+        data: { status: TaskStatus.pending, scheduledMinutes: 0 },
       });
 
       for (const taskId of taskIdsInSnapshot) {
-        const minutes = snapshot.items
-          .filter((item: SnapshotItemRecord) => item.taskId === taskId)
-          .reduce((sum: number, item: SnapshotItemRecord) => sum + Math.round((item.endTime.getTime() - item.startTime.getTime()) / 60000), 0);
+        const minutes = items
+          .filter((item) => item.taskId === taskId)
+          .reduce((sum, item) => sum + Math.round((item.endTime.getTime() - item.startTime.getTime()) / 60000), 0);
 
         await tx.task.updateMany({
           where: { id: taskId, userId },
-          data: {
-            status: TaskStatus.scheduled,
-            scheduledMinutes: minutes,
-          },
+          data: { status: TaskStatus.scheduled, scheduledMinutes: minutes },
         });
       }
     });
 
     return {
-      restoredSnapshotId: snapshot.id,
-      restoredEntries: snapshot.items.length,
-      createdAt: snapshot.createdAt.toISOString(),
+      restoredSnapshotId: snapshotId,
+      restoredEntries: items.length,
+      createdAt: snapshotCreatedAt.toISOString(),
     };
   }
 
@@ -615,7 +638,6 @@ export class ScheduleService {
     from: Date,
     to: Date,
   ) {
-    const occupiedTypes = new Set<TimeBlockType>([TimeBlockType.work, TimeBlockType.study, TimeBlockType.meeting, TimeBlockType.sport, TimeBlockType.other]);
     const totalMinutes = Math.max(0, Math.round((to.getTime() - from.getTime()) / 60000));
     const sleepMinutes = this.sumIntervals(this.normalizeIntervals(
       expandedBlocks
@@ -625,7 +647,7 @@ export class ScheduleService {
     ));
     const occupiedMinutes = this.sumIntervals(this.normalizeIntervals(
       expandedBlocks
-        .filter((block) => occupiedTypes.has(block.type))
+        .filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep)
         .map((block) => this.clipToRange(block.start, block.end, from, to))
         .filter((interval): interval is Interval => !!interval),
     ));
@@ -676,21 +698,17 @@ export class ScheduleService {
       ? this.buildWorkHourWindows(from, to, workHours)
       : [{ start: from, end: to }];
 
-    const personalBlocks = blocks
-      .filter((block) => block.type === TimeBlockType.personal)
-      .map((block) => ({ start: block.start, end: block.end }));
-
-    if (personalBlocks.length > 0) {
-      return this.intersectIntervals(this.normalizeIntervals(baseWindows), this.normalizeIntervals(personalBlocks));
-    }
-
     const busyBlocks = this.normalizeIntervals(
       blocks
-        .filter((block) => block.type !== TimeBlockType.personal)
+        .filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time)
         .map((block) => ({ start: block.start, end: block.end })),
     );
 
     return this.subtractIntervals(this.normalizeIntervals(baseWindows), busyBlocks);
+  }
+
+  private getAvailabilityMode(block: { availabilityMode?: TimeBlockAvailabilityMode | null }) {
+    return block.availabilityMode ?? TimeBlockAvailabilityMode.visual_only;
   }
 
   private resolveWorkHours(user: { timezone: string | null; preferredDayStart: Date | null; preferredDayEnd: Date | null } | null): WorkHours | null {
@@ -804,14 +822,32 @@ export class ScheduleService {
   ) {
     const taskDuration = this.ceilToSlot(task.durationMin);
     const breakDuration = strategy === 'break_optimized' ? this.ceilToSlot(breakDurationMin) : 0;
-    const earliestStart = this.roundUpToSlot(task.preferredStart && task.preferredStart > from ? task.preferredStart : from);
-    const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
     const busyIntervals = this.normalizeIntervals(
       scheduledTasks.map((interval) => ({
         start: interval.start,
         end: new Date(interval.end.getTime() + breakDuration * 60000),
       })),
     );
+
+    if (task.actualStart && task.actualStart >= from && task.actualStart < to) {
+      const exactStart = this.roundUpToSlot(task.actualStart);
+      const exactEnd = new Date(exactStart.getTime() + taskDuration * 60000);
+      const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
+
+      if (exactEnd > latestFinish) return null;
+
+      const fitsAvailability = availabilityWindows.some((window) =>
+        exactStart >= window.start && exactEnd <= window.end,
+      );
+      const collides = busyIntervals.some((interval) =>
+        exactEnd > interval.start && exactStart < interval.end,
+      );
+
+      return fitsAvailability && !collides ? { start: exactStart, end: exactEnd } : null;
+    }
+
+    const earliestStart = this.roundUpToSlot(task.actualStart && task.actualStart > from ? task.actualStart : from);
+    const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
 
     for (const window of availabilityWindows) {
       const availableStart = earliestStart > window.start ? earliestStart : window.start;
@@ -838,29 +874,27 @@ export class ScheduleService {
     return null;
   }
 
-  private hasPreferredStartOutsideWorkHours(
+  private hasPreferredIntervalOutsideWorkHours(
     task: TaskCandidate,
     workHourWindows: Interval[],
     from: Date,
     to: Date,
   ) {
-    if (!task.preferredStart) return false;
-    if (task.preferredStart < from || task.preferredStart >= to) return false;
-    return !this.isPointInsideIntervals(task.preferredStart, workHourWindows);
-  }
-
-  private isPointInsideIntervals(date: Date, intervals: Interval[]) {
-    return intervals.some((interval) => date >= interval.start && date < interval.end);
+    if (!task.actualStart) return false;
+    if (task.actualStart < from || task.actualStart >= to) return false;
+    const exactStart = this.roundUpToSlot(task.actualStart);
+    const exactEnd = new Date(exactStart.getTime() + this.ceilToSlot(task.durationMin) * 60000);
+    return !workHourWindows.some((interval) => exactStart >= interval.start && exactEnd <= interval.end);
   }
 
   private buildOutsideWorkHoursConflict(task: TaskCandidate, workHourWindows: Interval[]): ScheduleConflictDetail {
-    const nearestWindow = this.findNearestInterval(task.preferredStart!, workHourWindows);
+    const nearestWindow = this.findNearestInterval(task.actualStart!, workHourWindows);
     return this.conflictDetail(
       task,
       'OUTSIDE_WORK_HOURS',
       nearestWindow
-        ? `Желаемое начало ${this.formatRuDateTime(task.preferredStart!)} находится вне рабочих часов. Ближайшее рабочее окно: ${this.formatRuDateTime(nearestWindow.start)} - ${this.formatRuDateTime(nearestWindow.end)}.`
-        : `Желаемое начало ${this.formatRuDateTime(task.preferredStart!)} находится вне рабочих часов, а в выбранном периоде нет доступных рабочих окон.`,
+        ? `Желаемый интервал задачи от ${this.formatRuDateTime(task.actualStart!)} на ${task.durationMin} мин не помещается в рабочие часы. Ближайшее рабочее окно: ${this.formatRuDateTime(nearestWindow.start)} - ${this.formatRuDateTime(nearestWindow.end)}.`
+        : `Желаемый интервал задачи от ${this.formatRuDateTime(task.actualStart!)} на ${task.durationMin} мин находится вне рабочих часов, а в выбранном периоде нет доступных рабочих окон.`,
       ['Изменить желаемое начало', 'Расширить рабочие часы в профиле', 'Убрать желаемое начало у задачи'],
     );
   }
@@ -910,7 +944,7 @@ export class ScheduleService {
     breakDurationMin: number,
   ): ScheduleConflictDetail {
     const durationMin = this.ceilToSlot(task.durationMin);
-    const earliestStart = this.roundUpToSlot(task.preferredStart && task.preferredStart > from ? task.preferredStart : from);
+    const earliestStart = this.roundUpToSlot(task.actualStart && task.actualStart > from ? task.actualStart : from);
     const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
     const clippedWindows = availabilityWindows
       .map((window) => ({
@@ -1020,7 +1054,7 @@ export class ScheduleService {
     });
   }
 
-  private expandBlocks(timeBlocks: Array<{ id: string; title: string; type: TimeBlockType; color: string | null; startTime: Date; endTime: Date; repeatRule: string | null }>, from: Date, to: Date) {
+  private expandBlocks(timeBlocks: Array<{ id: string; title: string; type: TimeBlockType; availabilityMode?: TimeBlockAvailabilityMode | null; color: string | null; startTime: Date; endTime: Date; repeatRule: string | null }>, from: Date, to: Date) {
     const result: ExpandedBlock[] = [];
 
     for (const block of timeBlocks) {
@@ -1031,6 +1065,7 @@ export class ScheduleService {
           id: block.id,
           title: block.title,
           type: block.type,
+          availabilityMode: block.availabilityMode ?? TimeBlockAvailabilityMode.visual_only,
           color: block.color,
           start: occurrence.start,
           end: occurrence.end,

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { TimeBlockAvailabilityMode } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ApiError } from '../common/errors';
 import { ScheduleService } from '../schedule/schedule.service';
@@ -10,7 +11,12 @@ export class TimeBlocksService {
     private readonly schedule: ScheduleService,
   ) {}
 
-  async create(userId: string, input: { title: string; description?: string; color?: string | null; type: any; startTime: Date; endTime: Date; repeatRule?: string; isFixed?: boolean; isActive?: boolean }) {
+  async create(userId: string, input: { title: string; description?: string; color?: string | null; type: any; startTime: Date; endTime: Date; repeatRule?: string; isFixed?: boolean; isActive?: boolean; availabilityMode?: TimeBlockAvailabilityMode }) {
+    const mode = input.availabilityMode ?? TimeBlockAvailabilityMode.visual_only;
+    if (mode === TimeBlockAvailabilityMode.allows_tasks) {
+      await this.assertAllowsTasksOutsideWorkHours(userId, input.startTime, input.endTime);
+    }
+
     const autoRepeatRule = input.type === 'sleep' && !input.repeatRule ? 'FREQ=DAILY' : input.repeatRule;
 
     const block = await this.prisma.timeBlock.create({
@@ -25,10 +31,11 @@ export class TimeBlocksService {
         repeatRule: autoRepeatRule,
         isFixed: input.isFixed ?? true,
         isActive: input.isActive ?? true,
+        availabilityMode: input.availabilityMode ?? TimeBlockAvailabilityMode.visual_only,
       },
     });
 
-    await this.rebuildFromNow(userId);
+    await this.rebuildFrom(userId, input.startTime);
     return block;
   }
 
@@ -54,6 +61,17 @@ export class TimeBlocksService {
   }
 
   async update(userId: string, id: string, data: any) {
+    const existing = await this.getById(userId, id);
+    const incomingMode: TimeBlockAvailabilityMode | undefined = data.availabilityMode;
+    if (incomingMode === TimeBlockAvailabilityMode.allows_tasks || data.startTime || data.endTime) {
+      const effectiveMode = incomingMode ?? existing.availabilityMode;
+      if (effectiveMode === TimeBlockAvailabilityMode.allows_tasks) {
+        const start = data.startTime ? new Date(data.startTime) : existing.startTime;
+        const end = data.endTime ? new Date(data.endTime) : existing.endTime;
+        await this.assertAllowsTasksOutsideWorkHours(userId, start, end);
+      }
+    }
+
     const res = await this.prisma.timeBlock.updateMany({ where: { id, userId }, data });
     if (res.count === 0) throw new ApiError('NOT_FOUND', 'Time block not found');
 
@@ -64,11 +82,14 @@ export class TimeBlocksService {
       });
     }
 
-    await this.rebuildFromNow(userId);
+    const nextStart = data.startTime ? new Date(data.startTime) : existing.startTime;
+    await this.rebuildFrom(userId, nextStart < existing.startTime ? nextStart : existing.startTime);
     return this.getById(userId, id);
   }
 
   async delete(userId: string, id: string) {
+    const existing = await this.getById(userId, id);
+
     // Remove future entries before deleting the block (FK sets null on delete, but rebuild needs to happen anyway)
     await this.prisma.scheduleEntry.deleteMany({
       where: { userId, timeBlockId: id, startTime: { gte: new Date() } },
@@ -77,15 +98,37 @@ export class TimeBlocksService {
     const res = await this.prisma.timeBlock.deleteMany({ where: { id, userId } });
     if (res.count === 0) throw new ApiError('NOT_FOUND', 'Time block not found');
 
-    await this.rebuildFromNow(userId);
+    await this.rebuildFrom(userId, existing.startTime);
     return { success: true as const };
   }
 
-  private async rebuildFromNow(userId: string) {
+  private async assertAllowsTasksOutsideWorkHours(userId: string, startTime: Date, endTime: Date) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { preferredDayStart: true, preferredDayEnd: true },
+    });
+    if (!user?.preferredDayStart || !user.preferredDayEnd) return;
+
+    const workStart = user.preferredDayStart.getUTCHours() * 60 + user.preferredDayStart.getUTCMinutes();
+    const workEnd = user.preferredDayEnd.getUTCHours() * 60 + user.preferredDayEnd.getUTCMinutes();
+    const blockStart = startTime.getUTCHours() * 60 + startTime.getUTCMinutes();
+    const blockEnd = endTime.getUTCHours() * 60 + endTime.getUTCMinutes();
+
+    const overlaps = blockStart < workEnd && blockEnd > workStart;
+    if (overlaps) {
+      const fmt = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+      throw new ApiError(
+        'VALIDATION_ERROR',
+        `Блок "Разрешить задачи" (${fmt(blockStart)}–${fmt(blockEnd)}) пересекается с рабочим временем (${fmt(workStart)}–${fmt(workEnd)}). Задачи и так доступны в рабочее время — используйте этот режим только за его пределами.`,
+      );
+    }
+  }
+
+  private async rebuildFrom(userId: string, affectedStart?: Date) {
     const now = new Date();
+    const from = affectedStart && affectedStart < now ? affectedStart : now;
     const twoWeeksOut = new Date(now);
     twoWeeksOut.setDate(twoWeeksOut.getDate() + 14);
-    // Fire-and-forget — don't block the API response
-    this.schedule.rebuild(userId, now, twoWeeksOut, false).catch(() => {});
+    await this.schedule.rebuild(userId, from, twoWeeksOut, false);
   }
 }

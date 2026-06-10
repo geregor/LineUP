@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { EntryType, Prisma, RecommendationType, TaskStatus, TimeBlockType } from '@prisma/client';
+import { EntryType, Prisma, RecommendationType, TaskStatus, TimeBlockAvailabilityMode, TimeBlockType } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
@@ -7,7 +7,14 @@ import { ScheduleService } from '../schedule/schedule.service';
 
 type Interval = { start: Date; end: Date };
 
-type ExpandedBlock = { id: string; title: string; type: TimeBlockType; start: Date; end: Date };
+type ExpandedBlock = { id: string; title: string; type: TimeBlockType; availabilityMode: TimeBlockAvailabilityMode; start: Date; end: Date };
+type WorkHours = {
+  startHour: number;
+  startMinute: number;
+  endHour: number;
+  endMinute: number;
+  timezone: string;
+};
 type ScheduledTaskEntry = {
   id: string;
   taskId: string;
@@ -15,7 +22,7 @@ type ScheduledTaskEntry = {
   priority: number;
   durationMin: number;
   deadline: Date | null;
-  preferredStart: Date | null;
+  actualStart: Date | null;
   createdAt: Date;
   startTime: Date;
   endTime: Date;
@@ -26,7 +33,7 @@ type ActiveTask = {
   priority: number;
   durationMin: number;
   deadline: Date | null;
-  preferredStart: Date | null;
+  actualStart: Date | null;
   createdAt: Date;
   isSplitAllowed: boolean;
 };
@@ -77,7 +84,7 @@ export class RecommendationsService {
   ) {}
 
   countActive(userId: string) {
-    return this.prisma.recommendation.count({ where: { userId, isApplied: false } });
+    return this.prisma.recommendation.count({ where: { userId, status: false } });
   }
 
   async list(userId: string, from?: Date, to?: Date) {
@@ -94,7 +101,7 @@ export class RecommendationsService {
           : {}),
       },
       include: { task: true },
-      orderBy: [{ isApplied: 'asc' }, { priority: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [{ status: 'asc' }, { priority: 'desc' }, { createdAt: 'desc' }],
     });
 
     const taskMap = new Map(recommendations.flatMap((item) => (item.task ? [[item.task.id, item.task]] : [])));
@@ -107,10 +114,14 @@ export class RecommendationsService {
     }
 
     if (forceRefresh) {
-      await this.prisma.recommendation.deleteMany({ where: { userId, isApplied: false } });
+      await this.prisma.recommendation.deleteMany({ where: { userId, status: false } });
     }
 
-    const [tasks, entries, timeBlocks] = await Promise.all([
+    const [user, tasks, entries, timeBlocks] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { timezone: true, preferredDayStart: true, preferredDayEnd: true },
+      }),
       this.prisma.task.findMany({
         where: { userId, parentId: null, status: { in: [TaskStatus.pending, TaskStatus.scheduled, TaskStatus.in_progress] } },
         orderBy: [{ createdAt: 'asc' }],
@@ -133,7 +144,7 @@ export class RecommendationsService {
       }),
     ]);
 
-    await this.prisma.recommendation.deleteMany({ where: { userId, isApplied: false } });
+    await this.prisma.recommendation.deleteMany({ where: { userId, status: false } });
 
     const activeTasks = tasks.map<ActiveTask>((task) => ({
       id: task.id,
@@ -141,12 +152,13 @@ export class RecommendationsService {
       priority: task.priority,
       durationMin: task.durationMin,
       deadline: task.deadline,
-      preferredStart: task.preferredStart,
+      actualStart: task.actualStart,
       createdAt: task.createdAt,
       isSplitAllowed: task.isSplitAllowed,
     }));
 
     const expandedBlocks = this.expandBlocks(timeBlocks, from, to);
+    const workHours = this.resolveWorkHours(user);
     const scheduledTaskEntries = entries
       .filter((entry) => entry.entryType === EntryType.task && entry.task)
       .map<ScheduledTaskEntry>((entry) => ({
@@ -156,7 +168,7 @@ export class RecommendationsService {
         priority: entry.task!.priority,
         durationMin: Math.round((entry.endTime.getTime() - entry.startTime.getTime()) / 60000),
         deadline: entry.task!.deadline,
-        preferredStart: entry.task!.preferredStart,
+        actualStart: entry.task!.actualStart,
         createdAt: entry.task!.createdAt,
         startTime: entry.startTime,
         endTime: entry.endTime,
@@ -164,15 +176,15 @@ export class RecommendationsService {
 
     const summaryBefore = this.buildSummary(entries, expandedBlocks, activeTasks, from, to);
     const drafts = [
-      ...this.buildDeadlineApproachingRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
-      ...this.buildUnscheduledHighPriorityRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
+      ...this.buildDeadlineApproachingRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, workHours, from, to, summaryBefore),
+      ...this.buildUnscheduledHighPriorityRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, workHours, from, to, summaryBefore),
       ...this.buildOverloadedDayRecommendations(summaryBefore),
       ...this.buildLargeUnsplitTaskRecommendations(activeTasks, summaryBefore),
       ...this.buildNoBreaksRecommendation(expandedBlocks, summaryBefore),
-      ...this.buildFreeSlotRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
-      ...this.buildMoveTaskRecommendations(scheduledTaskEntries, entries, expandedBlocks, activeTasks, from, to, summaryBefore),
-      ...this.buildBufferRecommendations(scheduledTaskEntries, entries, expandedBlocks, activeTasks, from, to, summaryBefore),
-      ...this.buildUnscheduledRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, from, to, summaryBefore),
+      ...this.buildFreeSlotRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, workHours, from, to, summaryBefore),
+      ...this.buildMoveTaskRecommendations(scheduledTaskEntries, entries, expandedBlocks, workHours, activeTasks, from, to, summaryBefore),
+      ...this.buildBufferRecommendations(scheduledTaskEntries, entries, expandedBlocks, workHours, activeTasks, from, to, summaryBefore),
+      ...this.buildUnscheduledRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, workHours, from, to, summaryBefore),
     ].sort((left, right) => right.priority - left.priority).slice(0, 8);
 
     const created = await this.prisma.$transaction(
@@ -203,14 +215,14 @@ export class RecommendationsService {
   async apply(userId: string, recommendationId: string) {
     const recommendation = await this.prisma.recommendation.findFirst({ where: { id: recommendationId, userId }, include: { task: true } });
     if (!recommendation) throw new ApiError('NOT_FOUND', 'Рекомендация не найдена');
-    if (recommendation.isApplied) throw new ApiError('CONFLICT', 'Рекомендация уже применена');
+    if (recommendation.status) throw new ApiError('CONFLICT', 'Рекомендация уже применена');
 
     const payload = (recommendation.actionPayload ?? {}) as Prisma.JsonObject;
     const mutations = Array.isArray(payload.mutations) ? (payload.mutations as unknown as ActionMutation[]) : [];
 
     // Informational recommendations (no mutations) — just acknowledge them
     if (mutations.length === 0) {
-      await this.prisma.recommendation.update({ where: { id: recommendation.id }, data: { isApplied: true, appliedAt: new Date() } });
+      await this.prisma.recommendation.update({ where: { id: recommendation.id }, data: { status: true, appliedAt: new Date() } });
       const refreshed = await this.prisma.recommendation.findFirst({ where: { id: recommendationId, userId }, include: { task: true } });
       const taskMap = new Map(refreshed?.task ? [[refreshed.task.id, refreshed.task]] : []);
       return { recommendation: this.toResponse(refreshed!, taskMap), appliedMutations: 0, rollbackSnapshotId: null };
@@ -244,11 +256,11 @@ export class RecommendationsService {
 
         await tx.task.updateMany({
           where: { id: mutation.taskId, userId },
-          data: { preferredStart: startTime, durationMin: scheduledMinutes, scheduledMinutes, status: TaskStatus.scheduled },
+          data: { actualStart: startTime, durationMin: scheduledMinutes, scheduledMinutes, status: TaskStatus.scheduled },
         });
       }
 
-      await tx.recommendation.update({ where: { id: recommendation.id }, data: { isApplied: true, appliedAt: new Date() } });
+      await tx.recommendation.update({ where: { id: recommendation.id }, data: { status: true, appliedAt: new Date() } });
     });
 
     const refreshed = await this.prisma.recommendation.findFirst({ where: { id: recommendationId, userId }, include: { task: true } });
@@ -298,6 +310,7 @@ export class RecommendationsService {
     scheduledTaskEntries: ScheduledTaskEntry[],
     entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
     expandedBlocks: ExpandedBlock[],
+    workHours: WorkHours | null,
     from: Date,
     to: Date,
     summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
@@ -311,7 +324,7 @@ export class RecommendationsService {
 
     return urgentUnscheduled.slice(0, 2).map((task) => {
       const limitTo = task.deadline! < to ? task.deadline! : to;
-      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, from, limitTo);
+      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, workHours, from, limitTo);
       const deadlineLabel = task.deadline!.toLocaleDateString('ru-RU', { day: '2-digit', month: 'long' });
 
       if (!placement) {
@@ -363,6 +376,7 @@ export class RecommendationsService {
     scheduledTaskEntries: ScheduledTaskEntry[],
     entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
     expandedBlocks: ExpandedBlock[],
+    workHours: WorkHours | null,
     from: Date,
     to: Date,
     summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
@@ -376,7 +390,7 @@ export class RecommendationsService {
       });
 
     return highPriorityUnscheduled.slice(0, 2).map((task) => {
-      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, from, to);
+      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, workHours, from, to);
 
       if (!placement) {
         return {
@@ -499,12 +513,13 @@ export class RecommendationsService {
     scheduledTaskEntries: ScheduledTaskEntry[],
     entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
     expandedBlocks: ExpandedBlock[],
+    workHours: WorkHours | null,
     from: Date,
     to: Date,
     summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
   ): RecommendationDraft[] {
     const FREE_SLOT_MINUTES = 120;
-    const availability = this.buildAvailabilityWindows(expandedBlocks, from, to);
+    const availability = this.buildAvailabilityWindows(expandedBlocks, workHours, from, to);
     const taskIntervals = this.normalizeIntervals(scheduledTaskEntries.map((e) => ({ start: e.startTime, end: e.endTime })));
     const freeIntervals = this.subtractIntervals(availability, taskIntervals)
       .filter((interval) => (interval.end.getTime() - interval.start.getTime()) / 60000 >= FREE_SLOT_MINUTES)
@@ -570,6 +585,7 @@ export class RecommendationsService {
     scheduledTaskEntries: ScheduledTaskEntry[],
     entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
     expandedBlocks: ExpandedBlock[],
+    workHours: WorkHours | null,
     tasks: ActiveTask[],
     from: Date,
     to: Date,
@@ -587,7 +603,7 @@ export class RecommendationsService {
       for (const candidate of candidateEntries) {
         for (const freeDay of freeDays) {
           if (freeDay.date === busyDay.date) continue;
-          const placement = this.findPlacementForDay(candidate, scheduledTaskEntries, expandedBlocks, freeDay.date, from, to);
+          const placement = this.findPlacementForDay(candidate, scheduledTaskEntries, expandedBlocks, workHours, freeDay.date, from, to);
           if (!placement) continue;
 
           const simulatedEntries = entries.map((entry) => entry.id === candidate.id ? { ...entry, startTime: placement.start, endTime: placement.end } : entry);
@@ -631,6 +647,7 @@ export class RecommendationsService {
     scheduledTaskEntries: ScheduledTaskEntry[],
     entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
     expandedBlocks: ExpandedBlock[],
+    workHours: WorkHours | null,
     tasks: ActiveTask[],
     from: Date,
     to: Date,
@@ -655,7 +672,7 @@ export class RecommendationsService {
 
         const shiftedStart = new Date(previous.endTime.getTime() + 15 * 60000);
         const shiftedEnd = new Date(shiftedStart.getTime() + current.durationMin * 60000);
-        if (!this.canPlaceShiftedEntry(current, shiftedStart, shiftedEnd, scheduledTaskEntries, expandedBlocks, from, to)) continue;
+        if (!this.canPlaceShiftedEntry(current, shiftedStart, shiftedEnd, scheduledTaskEntries, expandedBlocks, workHours, from, to)) continue;
 
         const simulatedEntries = entries.map((entry) => entry.id === current.id ? { ...entry, startTime: shiftedStart, endTime: shiftedEnd } : entry);
         const after = this.buildSummary(simulatedEntries, expandedBlocks, tasks, from, to);
@@ -699,6 +716,7 @@ export class RecommendationsService {
     scheduledTaskEntries: ScheduledTaskEntry[],
     entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>,
     expandedBlocks: ExpandedBlock[],
+    workHours: WorkHours | null,
     from: Date,
     to: Date,
     summaryBefore: ReturnType<RecommendationsService['buildSummary']>,
@@ -715,7 +733,7 @@ export class RecommendationsService {
 
     const recommendations: RecommendationDraft[] = [];
     for (const task of unscheduled) {
-      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, from, to);
+      const placement = this.findFirstPlacement(task, scheduledTaskEntries, expandedBlocks, workHours, from, to);
       if (!placement) continue;
 
       const fakeEntryId = randomUUID();
@@ -753,14 +771,14 @@ export class RecommendationsService {
     return recommendations;
   }
 
-  private findPlacementForDay(task: ScheduledTaskEntry, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], dayKey: string, from: Date, to: Date) {
+  private findPlacementForDay(task: ScheduledTaskEntry, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], workHours: WorkHours | null, dayKey: string, from: Date, to: Date) {
     const dayStart = new Date(`${dayKey}T00:00:00`);
     const dayEnd = new Date(`${dayKey}T23:59:59.999`);
     const rangeStart = dayStart < from ? from : dayStart;
     const rangeEnd = dayEnd > to ? to : dayEnd;
-    const availability = this.buildAvailabilityWindows(expandedBlocks, rangeStart, rangeEnd);
+    const availability = this.buildAvailabilityWindows(expandedBlocks, workHours, rangeStart, rangeEnd);
     const otherTaskIntervals = scheduledTaskEntries.filter((entry) => entry.id !== task.id).map((entry) => ({ start: entry.startTime, end: entry.endTime }));
-    const earliestStart = task.preferredStart && task.preferredStart > rangeStart ? task.preferredStart : rangeStart;
+    const earliestStart = task.actualStart && task.actualStart > rangeStart ? task.actualStart : rangeStart;
     const latestFinish = task.deadline && task.deadline < rangeEnd ? task.deadline : rangeEnd;
     const taskDuration = this.ceilToSlot(task.durationMin);
 
@@ -778,18 +796,18 @@ export class RecommendationsService {
     return null;
   }
 
-  private canPlaceShiftedEntry(task: ScheduledTaskEntry, shiftedStart: Date, shiftedEnd: Date, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], from: Date, to: Date) {
+  private canPlaceShiftedEntry(task: ScheduledTaskEntry, shiftedStart: Date, shiftedEnd: Date, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], workHours: WorkHours | null, from: Date, to: Date) {
     if (shiftedStart < from || shiftedEnd > to) return false;
     if (task.deadline && shiftedEnd > task.deadline) return false;
-    const availability = this.buildAvailabilityWindows(expandedBlocks, from, to);
+    const availability = this.buildAvailabilityWindows(expandedBlocks, workHours, from, to);
     const fitsWindow = availability.some((interval) => shiftedStart >= interval.start && shiftedEnd <= interval.end);
     if (!fitsWindow) return false;
     return !scheduledTaskEntries.filter((entry) => entry.id !== task.id).some((entry) => shiftedEnd > entry.startTime && shiftedStart < entry.endTime);
   }
 
-  private findFirstPlacement(task: ActiveTask, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], from: Date, to: Date) {
-    const availability = this.buildAvailabilityWindows(expandedBlocks, from, to);
-    const earliestStart = task.preferredStart && task.preferredStart > from ? task.preferredStart : from;
+  private findFirstPlacement(task: ActiveTask, scheduledTaskEntries: ScheduledTaskEntry[], expandedBlocks: ExpandedBlock[], workHours: WorkHours | null, from: Date, to: Date) {
+    const availability = this.buildAvailabilityWindows(expandedBlocks, workHours, from, to);
+    const earliestStart = task.actualStart && task.actualStart > from ? task.actualStart : from;
     const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
     const taskDuration = this.ceilToSlot(task.durationMin);
     const busyIntervals = this.normalizeIntervals(scheduledTaskEntries.map((entry) => ({ start: entry.startTime, end: entry.endTime })));
@@ -808,19 +826,122 @@ export class RecommendationsService {
     return null;
   }
 
-  private buildAvailabilityWindows(blocks: ExpandedBlock[], from: Date, to: Date) {
-    const personalBlocks = blocks.filter((block) => block.type === TimeBlockType.personal && block.end >= from && block.start <= to).map((block) => ({ start: block.start < from ? from : block.start, end: block.end > to ? to : block.end }));
-    if (personalBlocks.length > 0) return this.normalizeIntervals(personalBlocks);
+  private buildAvailabilityWindows(blocks: ExpandedBlock[], workHours: WorkHours | null, from: Date, to: Date) {
+    const baseWindows = workHours
+      ? this.buildWorkHourWindows(from, to, workHours)
+      : [{ start: from, end: to }];
+    const busyBlocks = this.normalizeIntervals(blocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.end >= from && block.start <= to).map((block) => ({ start: block.start < from ? from : block.start, end: block.end > to ? to : block.end })));
+    return this.subtractIntervals(this.normalizeIntervals(baseWindows), busyBlocks);
+  }
 
-    const busyBlocks = this.normalizeIntervals(blocks.filter((block) => block.type !== TimeBlockType.personal && block.end >= from && block.start <= to).map((block) => ({ start: block.start < from ? from : block.start, end: block.end > to ? to : block.end })));
-    return this.subtractIntervals([{ start: from, end: to }], busyBlocks);
+  private getAvailabilityMode(block: { availabilityMode?: TimeBlockAvailabilityMode | null }) {
+    return block.availabilityMode ?? TimeBlockAvailabilityMode.visual_only;
+  }
+
+  private resolveWorkHours(user: { timezone: string | null; preferredDayStart: Date | null; preferredDayEnd: Date | null } | null): WorkHours | null {
+    if (!user?.preferredDayStart || !user.preferredDayEnd) return null;
+
+    const startHour = user.preferredDayStart.getUTCHours();
+    const startMinute = user.preferredDayStart.getUTCMinutes();
+    const endHour = user.preferredDayEnd.getUTCHours();
+    const endMinute = user.preferredDayEnd.getUTCMinutes();
+    const startTotal = startHour * 60 + startMinute;
+    const endTotal = endHour * 60 + endMinute;
+
+    if (endTotal <= startTotal) return null;
+
+    return {
+      startHour,
+      startMinute,
+      endHour,
+      endMinute,
+      timezone: user.timezone || 'UTC',
+    };
+  }
+
+  private buildWorkHourWindows(from: Date, to: Date, workHours: WorkHours): Interval[] {
+    const windows: Interval[] = [];
+    let cursor = this.getZonedDateParts(from, workHours.timezone);
+    const endKey = this.zonedDateKey(this.getZonedDateParts(to, workHours.timezone));
+
+    while (this.zonedDateKey(cursor) <= endKey) {
+      const start = this.zonedTimeToUtc(cursor.year, cursor.month, cursor.day, workHours.startHour, workHours.startMinute, workHours.timezone);
+      const end = this.zonedTimeToUtc(cursor.year, cursor.month, cursor.day, workHours.endHour, workHours.endMinute, workHours.timezone);
+      const clipped = this.clipToRange(start, end, from, to);
+      if (clipped) windows.push(clipped);
+      cursor = this.addUtcCalendarDay(cursor);
+    }
+
+    return this.normalizeIntervals(windows);
+  }
+
+  private getZonedDateParts(date: Date, timeZone: string) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    return {
+      year: Number(parts.find((part) => part.type === 'year')?.value),
+      month: Number(parts.find((part) => part.type === 'month')?.value),
+      day: Number(parts.find((part) => part.type === 'day')?.value),
+    };
+  }
+
+  private getZonedDateTimeParts(date: Date, timeZone: string) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+
+    return {
+      year: Number(parts.find((part) => part.type === 'year')?.value),
+      month: Number(parts.find((part) => part.type === 'month')?.value),
+      day: Number(parts.find((part) => part.type === 'day')?.value),
+      hour: Number(parts.find((part) => part.type === 'hour')?.value),
+      minute: Number(parts.find((part) => part.type === 'minute')?.value),
+      second: Number(parts.find((part) => part.type === 'second')?.value),
+    };
+  }
+
+  private zonedTimeToUtc(year: number, month: number, day: number, hour: number, minute: number, timeZone: string) {
+    const desiredUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+    let guess = new Date(desiredUtc);
+
+    for (let i = 0; i < 2; i++) {
+      const actual = this.getZonedDateTimeParts(guess, timeZone);
+      const actualUtc = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second, 0);
+      guess = new Date(guess.getTime() + (desiredUtc - actualUtc));
+    }
+
+    return guess;
+  }
+
+  private zonedDateKey(parts: { year: number; month: number; day: number }) {
+    return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+  }
+
+  private addUtcCalendarDay(parts: { year: number; month: number; day: number }) {
+    const next = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1, 12, 0, 0, 0));
+    return {
+      year: next.getUTCFullYear(),
+      month: next.getUTCMonth() + 1,
+      day: next.getUTCDate(),
+    };
   }
 
   private buildSummary(entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>, expandedBlocks: ExpandedBlock[], tasks: ActiveTask[], from: Date, to: Date) {
-    const occupiedTypes = new Set<TimeBlockType>([TimeBlockType.work, TimeBlockType.study, TimeBlockType.meeting, TimeBlockType.sport, TimeBlockType.other]);
     const totalMinutes = Math.max(0, Math.round((to.getTime() - from.getTime()) / 60000));
     const sleepMinutes = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => ({ start: block.start, end: block.end }))));
-    const occupiedMinutes = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => occupiedTypes.has(block.type)).map((block) => ({ start: block.start, end: block.end }))));
+    const occupiedMinutes = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep).map((block) => ({ start: block.start, end: block.end }))));
     const taskMinutes = this.sumIntervals(this.normalizeIntervals(entries.filter((entry) => entry.entryType === EntryType.task).map((entry) => ({ start: entry.startTime, end: entry.endTime }))));
     const days = new Map<string, { date: string; loadIndex: number; freeMinutes: number; taskMinutes: number }>();
 
@@ -828,7 +949,7 @@ export class RecommendationsService {
       const dayStart = new Date(`${dayKey}T00:00:00`);
       const dayEnd = new Date(`${dayKey}T23:59:59.999`);
       const daySleep = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
-      const dayOccupied = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => occupiedTypes.has(block.type)).map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
+      const dayOccupied = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep).map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
       const dayTasks = this.sumIntervals(this.normalizeIntervals(entries.filter((entry) => entry.entryType === EntryType.task).map((entry) => this.clipToRange(entry.startTime, entry.endTime, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
       const dayTotal = 24 * 60;
       const loadIndex = Number((((daySleep + dayOccupied + dayTasks) / dayTotal) * 100).toFixed(2));
@@ -844,7 +965,7 @@ export class RecommendationsService {
     };
   }
 
-  private toResponse(recommendation: Prisma.RecommendationGetPayload<{ include: { task: true } }>, taskMap: Map<string, { id: string; title: string; priority: number; durationMin: number; preferredStart: Date | null }>) {
+  private toResponse(recommendation: Prisma.RecommendationGetPayload<{ include: { task: true } }>, taskMap: Map<string, { id: string; title: string; priority: number; durationMin: number; actualStart: Date | null }>) {
     const impact = (recommendation.impact ?? {}) as Prisma.JsonObject;
     const payload = (recommendation.actionPayload ?? {}) as Prisma.JsonObject;
     const mutations = Array.isArray(payload.mutations) ? (payload.mutations as unknown as ActionMutation[]) : [];
@@ -856,7 +977,7 @@ export class RecommendationsService {
         title: task.title,
         priority: task.priority,
         durationMin: task.durationMin,
-        currentStart: mutation.previousStartTime ?? task.preferredStart?.toISOString() ?? null,
+        currentStart: mutation.previousStartTime ?? task.actualStart?.toISOString() ?? null,
         currentEnd: mutation.previousEndTime ?? null,
         proposedStart: mutation.startTime ?? null,
         proposedEnd: mutation.endTime ?? null,
@@ -871,7 +992,7 @@ export class RecommendationsService {
       reason: recommendation.reason,
       priority: recommendation.priority,
       targetDate: recommendation.targetDate ? recommendation.targetDate.toISOString() : null,
-      isApplied: recommendation.isApplied,
+      status: recommendation.status,
       createdAt: recommendation.createdAt.toISOString(),
       appliedAt: recommendation.appliedAt ? recommendation.appliedAt.toISOString() : null,
       impact: {
@@ -894,12 +1015,19 @@ export class RecommendationsService {
     };
   }
 
-  private expandBlocks(timeBlocks: Array<{ id: string; title: string; type: TimeBlockType; startTime: Date; endTime: Date; repeatRule: string | null }>, from: Date, to: Date) {
+  private expandBlocks(timeBlocks: Array<{ id: string; title: string; type: TimeBlockType; availabilityMode?: TimeBlockAvailabilityMode | null; startTime: Date; endTime: Date; repeatRule: string | null }>, from: Date, to: Date) {
     const result: ExpandedBlock[] = [];
     for (const block of timeBlocks) {
       const occurrences = this.expandOccurrences(block.startTime, block.endTime, block.repeatRule, from, to);
       for (const occurrence of occurrences) {
-        result.push({ id: block.id, title: block.title, type: block.type, start: occurrence.start, end: occurrence.end });
+        result.push({
+          id: block.id,
+          title: block.title,
+          type: block.type,
+          availabilityMode: block.availabilityMode ?? TimeBlockAvailabilityMode.visual_only,
+          start: occurrence.start,
+          end: occurrence.end,
+        });
       }
     }
     return result.sort((left, right) => left.start.getTime() - right.start.getTime());

@@ -24,7 +24,7 @@ describe('TasksUseCase', () => {
       title: 'Task',
       description: 'Desc',
       deadline: '2026-04-25T10:00:00.000Z',
-      preferredStart: '2026-04-25T08:00:00.000Z',
+      actualStart: '2026-04-25T08:00:00.000Z',
       durationMin: 60,
       priority: 3,
       complexity: 2,

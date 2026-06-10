@@ -91,6 +91,7 @@ export class TimeBlocksController {
       ...(body.title !== undefined ? { title: updated.title } : {}),
       ...(body.isFixed !== undefined ? { isFixed: updated.isFixed } : {}),
       ...(body.repeatRule !== undefined ? { repeatRule: updated.repeatRule } : {}),
+      ...(body.availabilityMode !== undefined ? { availabilityMode: updated.availabilityMode } : {}),
       updatedAt: updated.updatedAt.toISOString(),
     };
   }

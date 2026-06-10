@@ -19,7 +19,7 @@ export class TasksUseCase {
     title: string;
     description?: string;
     deadline?: string;
-    preferredStart?: string;
+    actualStart?: string;
     durationMin?: number;
     priority?: number;
     complexity?: number;
@@ -41,7 +41,7 @@ export class TasksUseCase {
       title: string;
       description: string | null;
       deadline: string | null;
-      preferredStart: string | null;
+      actualStart: string | null;
       durationMin: number;
       priority: number;
       complexity: number;

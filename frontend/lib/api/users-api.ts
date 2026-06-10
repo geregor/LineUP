@@ -12,7 +12,6 @@ export class UsersApi {
     name: string;
     timezone: string;
     notificationsEnabled: boolean;
-    notificationHoursBefore: number;
     preferredDayStart: string | null;
     preferredDayEnd: string | null;
   }>) {

@@ -12,7 +12,6 @@ import { GoogleCalendarApi } from '@/lib/api/google-calendar-api';
 import { RecommendationsApi } from '@/lib/api/recommendations-api';
 import { UsersApi } from '@/lib/api/users-api';
 import { NotificationsApi } from '@/lib/api/notifications-api';
-import { SearchApi } from '@/lib/api/search-api';
 import { TagsApi } from '@/lib/api/tags-api';
 
 export function useApiFactory() {
@@ -30,7 +29,6 @@ export function useApiFactory() {
       recommendationsApi: new RecommendationsApi(client),
       googleCalendarApi: new GoogleCalendarApi(client),
       notificationsApi: new NotificationsApi(client),
-      searchApi: new SearchApi(client),
       tagsApi: new TagsApi(client),
     };
   }, [accessToken]);

@@ -26,7 +26,7 @@ export class TasksApi {
     title: string;
     description?: string;
     deadline?: string;
-    preferredStart?: string;
+    actualStart?: string;
     durationMin?: number;
     priority?: number;
     complexity?: number;
@@ -46,7 +46,7 @@ export class TasksApi {
       title: string;
       description: string | null;
       deadline: string | null;
-      preferredStart: string | null;
+      actualStart: string | null;
       durationMin: number;
       complexity: number;
       isSplitAllowed: boolean;
@@ -80,7 +80,7 @@ export class TasksApi {
     const token = AuthStore.getAccessToken();
     const url = `${config.apiBaseUrl}/tasks/export?format=csv`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token ?? ''}` } });
-    if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+    if (!res.ok) throw new Error(`Не удалось экспортировать задачи. Код ответа: ${res.status}`);
     const blob = await res.blob();
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);

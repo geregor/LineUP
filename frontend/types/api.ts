@@ -9,10 +9,8 @@ export type User = {
   name: string;
   timezone: string;
   notificationsEnabled: boolean;
-  notificationHoursBefore: number;
   preferredDayStart: string | null;
   preferredDayEnd: string | null;
-  lastEodRescheduleDate: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -72,7 +70,8 @@ export type Task = {
   title: string;
   description: string | null;
   deadline: string | null;
-  preferredStart: string | null;
+  actualStart: string | null;
+  actualEnd: string | null;
   durationMin: number;
   priority: number;
   complexity: number;
@@ -121,6 +120,7 @@ export type TimeBlock = {
   repeatRule: string | null;
   isFixed: boolean;
   isActive: boolean;
+  availabilityMode: 'visual_only' | 'blocks_time' | 'allows_tasks';
   createdAt: string;
   updatedAt: string;
 };
@@ -264,7 +264,7 @@ export type Recommendation = {
   reason: string | null;
   priority: number;
   targetDate: string | null;
-  isApplied: boolean;
+  status: boolean;
   createdAt: string;
   appliedAt: string | null;
   impact: RecommendationImpact;

@@ -23,6 +23,7 @@ import { HeatmapCell, DistributionItem } from '@/lib/api/analytics-api';
 import { HeatmapGrid } from '@/components/analytics/HeatmapGrid';
 import { DistributionChart } from '@/components/analytics/DistributionChart';
 import { useTheme } from '@/contexts/theme-context';
+import { getReadableApiError } from '@/lib/api-error';
 import styles from './page.module.scss';
 
 const PIE_COLORS: Record<string, { light: string; dark: string }> = {
@@ -401,7 +402,7 @@ const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
     void useCase
       .getWeeklySummary(new Date(`${fromDate}T00:00:00`).toISOString(), new Date(`${toDate}T23:59:59`).toISOString())
       .then(setAnalytics)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Не удалось загрузить аналитику.'))
+      .catch((err) => setError(getReadableApiError(err, 'Не удалось загрузить аналитику.')))
       .finally(() => setLoading(false));
   }, [authorized, fromDate, toDate, useCase]);
 

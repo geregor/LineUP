@@ -1,7 +1,8 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Tag, Task, TaskSubtask } from '@/types/api';
+import { getReadableApiError } from '@/lib/api-error';
 
 /* ─── MiniCalendar ────────────────────────────────────────── */
 const CAL_MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
@@ -85,6 +86,23 @@ function DurationStepper({ value, onChange }: { value: number; onChange: (v: num
     </div>
   );
 }
+
+function datePart(value: string) {
+  return value ? value.slice(0, 10) : '';
+}
+
+function hasTimePart(value: string) {
+  return value.includes('T') && value.length >= 16;
+}
+
+function timePart(value: string) {
+  return hasTimePart(value) ? value.slice(11, 16) : '';
+}
+
+function mergeLocalDateTime(date: string, time: string) {
+  if (!date) return '';
+  return time ? `${date}T${time}` : date;
+}
 import { TagsApi } from '@/lib/api/tags-api';
 import { TagSelect } from '@/components/ui/TagSelect';
 import { TasksUseCase } from '@/use-cases/tasks-use-case';
@@ -116,9 +134,16 @@ function toDatetimeLocal(iso: string | null) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function toDateLocal(iso: string | null) {
-  if (!iso) return '';
-  return new Date(iso).toISOString().slice(0, 10);
+function toDeadlineLocal(iso: string | null) {
+  const value = toDatetimeLocal(iso);
+  if (!value) return '';
+  return value.endsWith('T23:59') ? value.slice(0, 10) : value;
+}
+
+function deadlineToIso(value: string) {
+  if (!value) return null;
+  const localValue = hasTimePart(value) ? value : `${value}T23:59:59`;
+  return new Date(localValue).toISOString();
 }
 
 /* ─── types ───────────────────────────────────────────────── */
@@ -131,7 +156,7 @@ interface Props {
   tagsApi: TagsApi;
   tasksUseCase: TasksUseCase;
   timeBlocksUseCase?: TimeBlocksUseCase;
-  onTaskSaved: () => void;
+  onTaskSaved: () => void | Promise<void>;
   onTimeBlockSaved?: () => void;
   onTagCreated: (tag: Tag) => void;
   onClose: () => void;
@@ -159,8 +184,8 @@ export default function CreateTaskModal({
   /* task form state */
   const [fTitle, setFTitle] = useState(editingTask?.title ?? '');
   const [fDesc, setFDesc] = useState(editingTask?.description ?? '');
-  const [fDeadline, setFDeadline] = useState(toDateLocal(editingTask?.deadline ?? null));
-  const [fPreferredStart, setFPreferredStart] = useState(toDatetimeLocal(editingTask?.preferredStart ?? null));
+  const [fDeadline, setFDeadline] = useState(toDeadlineLocal(editingTask?.deadline ?? null));
+  const [fPreferredStart, setFPreferredStart] = useState(toDatetimeLocal(editingTask?.actualStart ?? null));
   const [fDuration, setFDuration] = useState(editingTask?.durationMin ?? 60);
   const [fPriority, setFPriority] = useState(editingTask?.priority ?? 2);
   const [fComplexity, setFComplexity] = useState(editingTask?.complexity ?? 2);
@@ -179,6 +204,8 @@ export default function CreateTaskModal({
   });
   const [taskSaving, setTaskSaving] = useState(false);
   const [taskError, setTaskError] = useState<string | null>(null);
+  const mobileTaskErrorRef = useRef<HTMLDivElement | null>(null);
+  const desktopTaskErrorRef = useRef<HTMLDivElement | null>(null);
   const [mobileSubtasks, setMobileSubtasks] = useState<TaskSubtask[]>([]);
   const [mobileSubtasksLoading, setMobileSubtasksLoading] = useState(false);
   const [mobileSubtaskToggleId, setMobileSubtaskToggleId] = useState<string | null>(null);
@@ -187,8 +214,8 @@ export default function CreateTaskModal({
     if (!editingTask) return;
     setFTitle(editingTask.title ?? '');
     setFDesc(editingTask.description ?? '');
-    setFDeadline(toDateLocal(editingTask.deadline ?? null));
-    setFPreferredStart(toDatetimeLocal(editingTask.preferredStart ?? null));
+    setFDeadline(toDeadlineLocal(editingTask.deadline ?? null));
+    setFPreferredStart(toDatetimeLocal(editingTask.actualStart ?? null));
     setFDuration(editingTask.durationMin ?? 60);
     setFPriority(editingTask.priority ?? 2);
     setFComplexity(editingTask.complexity ?? 2);
@@ -240,7 +267,7 @@ export default function CreateTaskModal({
         ),
       );
     } catch (err) {
-      setTaskError(err instanceof Error ? err.message : 'Не удалось обновить подзадачу');
+      setTaskError(getReadableApiError(err, 'Не удалось обновить подзадачу.'));
     } finally {
       setMobileSubtaskToggleId(null);
     }
@@ -256,6 +283,7 @@ export default function CreateTaskModal({
   const [bColor, setBColor] = useState('#DADADA');
   const [bColorOpen, setBColorOpen] = useState(false);
   const [bIsFixed, setBIsFixed] = useState(true);
+  const [bAvailabilityMode, setBAvailabilityMode] = useState<'visual_only' | 'blocks_time' | 'allows_tasks'>('visual_only');
   const [blockSaving, setBlockSaving] = useState(false);
   const [blockError, setBlockError] = useState<string | null>(null);
 
@@ -287,23 +315,27 @@ export default function CreateTaskModal({
         const payload = {
           ...commonPayload,
           description: fDesc.trim() || null,
-          deadline: fDeadline ? new Date(`${fDeadline}T23:59:59`).toISOString() : null,
-          preferredStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : null,
+          deadline: deadlineToIso(fDeadline),
+          actualStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : null,
         };
         await tasksUseCase.update(editingTask.id, payload);
       } else {
         const payload = {
           ...commonPayload,
           description: fDesc.trim() || undefined,
-          deadline: fDeadline ? new Date(`${fDeadline}T23:59:59`).toISOString() : undefined,
-          preferredStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : undefined,
+          deadline: deadlineToIso(fDeadline) ?? undefined,
+          actualStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : undefined,
         };
         await tasksUseCase.create({ ...payload, parentId: fParentId || null });
       }
-      onTaskSaved();
+      await onTaskSaved();
       onClose();
     } catch (err) {
-      setTaskError(err instanceof Error ? err.message : 'Не удалось сохранить задачу');
+      setTaskError(getReadableApiError(err, 'Не удалось сохранить задачу.'));
+      window.requestAnimationFrame(() => {
+        const errorNode = window.innerWidth <= 640 ? mobileTaskErrorRef.current : desktopTaskErrorRef.current;
+        errorNode?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      });
     } finally {
       setTaskSaving(false);
     }
@@ -329,11 +361,12 @@ export default function CreateTaskModal({
         repeatRule: toRepeatRule(bRepeat),
         isFixed: bIsFixed,
         isActive: true,
+        availabilityMode: bAvailabilityMode,
       });
       onTimeBlockSaved?.();
       onClose();
     } catch (err) {
-      setBlockError(err instanceof Error ? err.message : 'Не удалось создать блок');
+      setBlockError(getReadableApiError(err, 'Не удалось создать блок.'));
     } finally {
       setBlockSaving(false);
     }
@@ -369,7 +402,7 @@ export default function CreateTaskModal({
 
         <div className={styles.mobileSheetBody}>
           <form id="mobile-task-form" onSubmit={(e) => void handleTaskSubmit(e)}>
-            {taskError && <div className={`${styles.formError} ${styles.mobileFormError}`}>{taskError}</div>}
+            {taskError && <div ref={mobileTaskErrorRef} className={`${styles.formError} ${styles.mobileFormError}`}>{taskError}</div>}
 
             <input
               className={styles.mobileTitleInput}
@@ -389,16 +422,21 @@ export default function CreateTaskModal({
 
             <div className={styles.mobileSec}>
               <div className={styles.mobileSecLabel}>ДЕДЛАЙН</div>
-              <MiniCalendar value={fDeadline} onChange={(v) => { setFDeadline(v); if (!fPreferredStart) setFPreferredStart(`${v}T12:00`); }} />
+              <MiniCalendar value={datePart(fDeadline)} onChange={(v) => setFDeadline(mergeLocalDateTime(v, timePart(fDeadline)))} />
               {fDeadline && (
                 <div className={styles.mobileTimeRow}>
                   <input
                     type="time"
                     className={styles.mobileTimeInput}
-                    value={fPreferredStart ? fPreferredStart.slice(11, 16) : '12:00'}
-                    onChange={(e) => setFPreferredStart(`${fDeadline}T${e.target.value}`)}
+                    value={timePart(fDeadline)}
+                    onChange={(e) => setFDeadline(mergeLocalDateTime(datePart(fDeadline), e.target.value))}
                   />
-                  <button type="button" className={styles.mobileClearDate} onClick={() => { setFDeadline(''); setFPreferredStart(''); }}>
+                  {hasTimePart(fDeadline) && (
+                    <button type="button" className={styles.mobileClearDate} onClick={() => setFDeadline(datePart(fDeadline))}>
+                      Без времени
+                    </button>
+                  )}
+                  <button type="button" className={styles.mobileClearDate} onClick={() => setFDeadline('')}>
                     Очистить
                   </button>
                 </div>
@@ -512,7 +550,7 @@ export default function CreateTaskModal({
         <div className={styles.modalBody}>
         {tab === 'task' ? (
           <form id="task-form" className={styles.form} onSubmit={(e) => void handleTaskSubmit(e)}>
-            {taskError && <div className={styles.formError}>{taskError}</div>}
+            {taskError && <div ref={desktopTaskErrorRef} className={styles.formError}>{taskError}</div>}
 
             <div className={styles.formGroup}>
               <label className={styles.formLabel}>Название *</label>
@@ -570,13 +608,31 @@ export default function CreateTaskModal({
               </div>
               <div className={styles.formGroup}>
                 <label className={styles.formLabel}>Дедлайн</label>
-                <input className={styles.formInput} type="date" value={fDeadline} onChange={(e) => setFDeadline(e.target.value)} />
+                <div className={styles.deadlineFields}>
+                  <input
+                    className={styles.formInput}
+                    type="date"
+                    value={datePart(fDeadline)}
+                    onChange={(e) => setFDeadline(mergeLocalDateTime(e.target.value, timePart(fDeadline)))}
+                  />
+                  <input
+                    className={styles.formInput}
+                    type="time"
+                    value={timePart(fDeadline)}
+                    disabled={!datePart(fDeadline)}
+                    onChange={(e) => setFDeadline(mergeLocalDateTime(datePart(fDeadline), e.target.value))}
+                  />
+                </div>
+                <p className={styles.formHint}>Время можно не указывать — тогда дедлайн считается до конца выбранной даты.</p>
               </div>
             </div>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Желаемое начало</label>
+              <label className={styles.formLabel}>Точное время начала</label>
               <input className={styles.formInput} type="datetime-local" value={fPreferredStart} onChange={(e) => setFPreferredStart(e.target.value)} />
+              <p className={styles.formHint}>
+                Если время указано, задача сразу попадёт в расписание. Если слот занят или вне рабочих часов, сохранение покажет конфликт.
+              </p>
             </div>
 
             <label className={styles.checkLabel}>
@@ -675,6 +731,15 @@ export default function CreateTaskModal({
               <input type="checkbox" className={styles.checkInput} checked={bIsFixed} onChange={(e) => setBIsFixed(e.target.checked)} />
               Фиксированный блок (нельзя сдвинуть автопланировщиком)
             </label>
+
+            <div className={styles.formGroup}>
+              <label className={styles.formLabel}>Влияние на задачи</label>
+              <select className={styles.formInput} value={bAvailabilityMode} onChange={(e) => setBAvailabilityMode(e.target.value as typeof bAvailabilityMode)}>
+                <option value="visual_only">Не блокирует задачи</option>
+                <option value="blocks_time">Блокирует задачи</option>
+                <option value="allows_tasks">Рабочая зона без расширения рабочего времени</option>
+              </select>
+            </div>
 
             <div className={styles.formRow}>
               <div className={styles.formGroup}>

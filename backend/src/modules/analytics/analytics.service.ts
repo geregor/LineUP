@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { EntryType, TaskStatus, TimeBlockType } from '@prisma/client';
+import { EntryType, TaskStatus, TimeBlockAvailabilityMode, TimeBlockType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 type Interval = {
@@ -9,6 +9,7 @@ type Interval = {
 
 type ExpandedBlock = {
   type: TimeBlockType;
+  availabilityMode: TimeBlockAvailabilityMode;
   start: Date;
   end: Date;
 };
@@ -30,18 +31,13 @@ export class AnalyticsService {
         where: {
           userId,
           isActive: true,
-          AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }],
+          OR: [
+            { repeatRule: { not: null } },
+            { AND: [{ endTime: { gte: from } }, { startTime: { lte: to } }] },
+          ],
         },
         orderBy: { startTime: 'asc' },
       }),
-    ]);
-
-    const occupiedTypes = new Set<TimeBlockType>([
-      TimeBlockType.work,
-      TimeBlockType.study,
-      TimeBlockType.meeting,
-      TimeBlockType.sport,
-      TimeBlockType.other,
     ]);
 
     const expandedBlocks = this.expandBlocks(timeBlocks, from, to);
@@ -56,7 +52,7 @@ export class AnalyticsService {
     const occupiedMinutes = this.sumIntervals(
       this.normalizeIntervals(
         expandedBlocks
-          .filter((block) => occupiedTypes.has(block.type))
+          .filter((block) => block.availabilityMode === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep)
           .map((block) => ({ start: block.start, end: block.end })),
       ),
     );
@@ -101,7 +97,7 @@ export class AnalyticsService {
       const dayOccupied = this.sumIntervals(
         this.normalizeIntervals(
           expandedBlocks
-            .filter((block) => occupiedTypes.has(block.type))
+            .filter((block) => block.availabilityMode === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep)
             .map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd))
             .filter((interval): interval is Interval => !!interval),
         ),
@@ -346,7 +342,7 @@ export class AnalyticsService {
   }
 
   private expandBlocks(
-    timeBlocks: Array<{ type: TimeBlockType; startTime: Date; endTime: Date; repeatRule: string | null }>,
+    timeBlocks: Array<{ type: TimeBlockType; availabilityMode?: TimeBlockAvailabilityMode | null; startTime: Date; endTime: Date; repeatRule: string | null }>,
     from: Date,
     to: Date,
   ) {
@@ -357,6 +353,7 @@ export class AnalyticsService {
       for (const occurrence of occurrences) {
         result.push({
           type: block.type,
+          availabilityMode: block.availabilityMode ?? TimeBlockAvailabilityMode.visual_only,
           start: occurrence.start,
           end: occurrence.end,
         });

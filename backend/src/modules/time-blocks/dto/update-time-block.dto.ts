@@ -1,4 +1,4 @@
-import { TimeBlockType } from '@prisma/client';
+import { TimeBlockAvailabilityMode, TimeBlockType } from '@prisma/client';
 import { IsBoolean, IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -42,6 +42,11 @@ export class UpdateTimeBlockDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({ enum: TimeBlockAvailabilityMode, example: TimeBlockAvailabilityMode.blocks_time })
+  @IsOptional()
+  @IsEnum(TimeBlockAvailabilityMode)
+  availabilityMode?: TimeBlockAvailabilityMode;
 
   @ApiPropertyOptional({ example: '#D4E2FF', nullable: true })
   @IsOptional()

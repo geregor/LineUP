@@ -7,10 +7,8 @@ export function toUserResponse(user: User) {
     name: user.name,
     timezone: user.timezone,
     notificationsEnabled: user.notificationsEnabled,
-    notificationHoursBefore: user.notificationHoursBefore,
     preferredDayStart: user.preferredDayStart ? formatTime(user.preferredDayStart) : null,
     preferredDayEnd: user.preferredDayEnd ? formatTime(user.preferredDayEnd) : null,
-    lastEodRescheduleDate: user.lastEodRescheduleDate ?? null,
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
   };
@@ -23,4 +21,3 @@ function formatTime(d: Date): string {
   const ss = String(d.getUTCSeconds()).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
 }
-

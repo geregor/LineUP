@@ -2,6 +2,7 @@
 
 import { FormEvent, PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useApiFactory } from '@/hooks/use-api-factory';
 import { useSyncStatus } from '@/components/layout/sync-status';
@@ -15,6 +16,7 @@ import { GoogleCalendarStatus, PlanningImpact, ScheduleConflictDetail, ScheduleE
 import { Sk } from '@/components/ui/Skeleton';
 import CreateTaskModal from '@/components/tasks/CreateTaskModal';
 import { BLOCK_COLOR_PRESETS, normalizeHexColor, toRepeatRule, fromRepeatRule } from '@/lib/time-block-utils';
+import { getReadableApiError } from '@/lib/api-error';
 import { useTheme } from '@/contexts/theme-context';
 import styles from './page.module.scss';
 
@@ -37,6 +39,7 @@ type PlannerItem = {
   title: string;
   meta: string;
   at: string | null;
+  endAt?: string | null;
 };
 
 type DayGroup = {
@@ -73,11 +76,14 @@ type TimelineDragState = {
   initialClientY: number;
   initialStart: Date;
   initialEnd: Date;
+  blockedReason: string | null;
 };
 
 type TimelineGuide = {
   top: string;
   label: string;
+  isLimited?: boolean;
+  message?: string;
 };
 
 const SLOT_MINUTES = 15;
@@ -116,6 +122,17 @@ function formatTime(value: string | Date) {
   });
 }
 
+function formatDateTime(value: string | Date) {
+  return new Date(value).toLocaleString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
 function formatTimelineTime(value: string | Date) {
   const date = new Date(value);
   const hours = String(date.getHours()).padStart(2, '0');
@@ -130,6 +147,16 @@ function formatDurationMinutes(totalMinutes: number) {
   if (hours === 0) return `${minutes} min`;
   if (minutes === 0) return `${hours} h`;
   return `${hours} h ${minutes} min`;
+}
+
+function formatScheduledTaskDuration(entryStart: string | Date, entryEnd: string | Date, taskDurationMin: number) {
+  const scheduledMinutes = Math.max(
+    SLOT_MINUTES,
+    Math.round((new Date(entryEnd).getTime() - new Date(entryStart).getTime()) / 60000),
+  );
+  const scheduledLabel = formatDurationMinutes(scheduledMinutes);
+  if (scheduledMinutes === taskDurationMin) return scheduledLabel;
+  return `${scheduledLabel} из ${formatDurationMinutes(taskDurationMin)}`;
 }
 
 function translateBlockType(value: string) {
@@ -150,6 +177,17 @@ function translateBlockType(value: string) {
       return 'другое';
     default:
       return value;
+  }
+}
+
+function describeAvailabilityMode(value: TimeBlock['availabilityMode'] | undefined) {
+  switch (value) {
+    case 'blocks_time':
+      return 'Блокирует задачи';
+    case 'allows_tasks':
+      return 'Рабочая зона';
+    default:
+      return 'Только визуально';
   }
 }
 
@@ -372,7 +410,7 @@ function calculateDisabledTaskStartTimes(blocks: TimeBlock[], dateValue: string,
 
   const disabled = new Set<string>();
   const blockedSegments = blocks
-    .filter((block) => block.isActive && block.isFixed)
+    .filter((block) => block.isActive && block.availabilityMode === 'blocks_time')
     .flatMap((block) => buildBlockSegmentsForDay(block, dateValue));
 
   if (blockedSegments.length === 0) return disabled;
@@ -721,6 +759,7 @@ function MobilePlannerView({
 
 export default function PlannerPage() {
   const authorized = useAuthGuard();
+  const searchParams = useSearchParams();
   const { theme } = useTheme();
   const isDark = theme === 'dark';
   const { setSyncing } = useSyncStatus();
@@ -771,6 +810,7 @@ export default function PlannerPage() {
   const [blockColor, setBlockColor] = useState('#DADADA');
   const [blockColorOpen, setBlockColorOpen] = useState(false);
   const [blockIsFixed, setBlockIsFixed] = useState(true);
+  const [blockAvailabilityMode, setBlockAvailabilityMode] = useState<TimeBlock['availabilityMode']>('visual_only');
   const [editingTimeBlockId, setEditingTimeBlockId] = useState<string | null>(null);
 
   const [planFrom, setPlanFrom] = useState('');
@@ -783,11 +823,20 @@ export default function PlannerPage() {
   const [dragPreview, setDragPreview] = useState<Record<string, TimelinePreview>>({});
   const [draggingEventId, setDraggingEventId] = useState<string | null>(null);
   const [dragGuide, setDragGuide] = useState<TimelineGuide | null>(null);
+  const [timelineNotice, setTimelineNotice] = useState('');
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const timelineGridRef = useRef<HTMLDivElement | null>(null);
+  const conflictPanelRef = useRef<HTMLDivElement | null>(null);
   const centeredTimelineDayRef = useRef<string | null>(null);
   const dragStateRef = useRef<TimelineDragState | null>(null);
   const dragPreviewRef = useRef<Record<string, TimelinePreview>>({});
+
+  function showTimelineNotice(message: string) {
+    setTimelineNotice(message);
+    window.setTimeout(() => {
+      setTimelineNotice((current) => (current === message ? '' : current));
+    }, 4500);
+  }
 
   async function loadScheduleRange(fromDate = planFrom, toDate = planTo) {
     if (!fromDate || !toDate) return;
@@ -852,7 +901,7 @@ export default function PlannerPage() {
 
   useEffect(() => {
     if (!authorized || !planFrom || !planTo) return;
-    void reload(planFrom, planTo).catch((err) => setPlanMessage(String(err)));
+    void reload(planFrom, planTo).catch((err) => setPlanMessage(getReadableApiError(err, 'Не удалось загрузить планировщик.')));
     tagsUseCase.list().then(setAllTags).catch(() => {});
   }, [authorized, planFrom, planTo]);
 
@@ -875,6 +924,7 @@ export default function PlannerPage() {
     setBlockRepeatRule('none');
     setBlockColor('#DADADA');
     setBlockIsFixed(true);
+    setBlockAvailabilityMode('visual_only');
     setEditingTimeBlockId(null);
   }
 
@@ -891,13 +941,13 @@ export default function PlannerPage() {
       return;
     }
     if (taskPreferredStart && taskDeadline && new Date(taskPreferredStart) >= new Date(taskDeadline)) {
-      setPlanMessage('Желаемое начало должно быть раньше дедлайна.');
+      setPlanMessage('Точное время начала должно быть раньше дедлайна.');
       return;
     }
     const payload = {
       title: taskTitle,
       description: taskDescription || null,
-      preferredStart: taskPreferredStart ? new Date(taskPreferredStart).toISOString() : null,
+      actualStart: taskPreferredStart ? new Date(taskPreferredStart).toISOString() : null,
       durationMin: taskDuration,
       priority: taskPriority,
       complexity: 3,
@@ -912,7 +962,7 @@ export default function PlannerPage() {
         await tasksUseCase.create({
           title: payload.title,
           description: payload.description ?? undefined,
-          preferredStart: payload.preferredStart ?? undefined,
+          actualStart: payload.actualStart ?? undefined,
           durationMin: payload.durationMin,
           priority: payload.priority,
           complexity: payload.complexity,
@@ -925,7 +975,7 @@ export default function PlannerPage() {
       setShowForm(false);
       await reload();
     } catch (err) {
-      setPlanMessage(err instanceof Error ? err.message : 'Не удалось сохранить задачу.');
+      setPlanMessage(getReadableApiError(err, 'Не удалось сохранить задачу.'));
     } finally {
       setSyncing(false);
     }
@@ -948,6 +998,7 @@ export default function PlannerPage() {
       repeatRule: toRepeatRule(blockRepeatRule),
       isFixed: blockIsFixed,
       isActive: true,
+      availabilityMode: blockAvailabilityMode,
     };
 
     try {
@@ -962,7 +1013,7 @@ export default function PlannerPage() {
       setShowForm(false);
       await reload();
     } catch (err) {
-      setPlanMessage(err instanceof Error ? err.message : 'Не удалось сохранить блок.');
+      setPlanMessage(getReadableApiError(err, 'Не удалось сохранить блок.'));
     } finally {
       setSyncing(false);
     }
@@ -983,8 +1034,9 @@ export default function PlannerPage() {
       setBlockRepeatRule(fromRepeatRule(block.repeatRule));
       setBlockColor(normalizeHexColor(block.color ?? '#DADADA'));
       setBlockIsFixed(block.isFixed);
+      setBlockAvailabilityMode(block.availabilityMode ?? 'visual_only');
     } catch (err) {
-      setPlanMessage(String(err));
+      setPlanMessage(getReadableApiError(err, 'Не удалось загрузить блок для редактирования.'));
     }
   }
 
@@ -993,7 +1045,7 @@ export default function PlannerPage() {
       const task = await tasksUseCase.get(taskId);
       setEditingTaskForModal(task as Task);
     } catch (err) {
-      setPlanMessage(String(err));
+      setPlanMessage(getReadableApiError(err, 'Не удалось загрузить задачу для редактирования.'));
     }
   }
 
@@ -1003,7 +1055,7 @@ export default function PlannerPage() {
       await tasksUseCase.markDone(taskId);
       await reload();
     } catch (err) {
-      setPlanMessage(String(err));
+      setPlanMessage(getReadableApiError(err, 'Не удалось отметить задачу выполненной.'));
     } finally {
       setSyncing(false);
     }
@@ -1015,7 +1067,7 @@ export default function PlannerPage() {
       await tasksUseCase.remove(taskId);
       await reload();
     } catch (err) {
-      setPlanMessage(String(err));
+      setPlanMessage(getReadableApiError(err, 'Не удалось удалить задачу.'));
     } finally {
       setSyncing(false);
     }
@@ -1027,7 +1079,7 @@ export default function PlannerPage() {
       await timeBlocksUseCase.remove(blockId);
       await reload();
     } catch (err) {
-      setPlanMessage(String(err));
+      setPlanMessage(getReadableApiError(err, 'Не удалось удалить блок времени.'));
     } finally {
       setSyncing(false);
     }
@@ -1040,20 +1092,20 @@ export default function PlannerPage() {
     nextEnd: Date,
   ) {
     const durationMin = Math.max(SLOT_MINUTES, Math.round((nextEnd.getTime() - nextStart.getTime()) / 60000));
-    const preferredStart = nextStart.toISOString();
+    const actualStart = nextStart.toISOString();
     const endTime = nextEnd.toISOString();
 
     try {
       setSyncing(true);
       await Promise.all([
         tasksUseCase.update(taskId, {
-          preferredStart,
+          actualStart,
           durationMin,
         }),
         ...(scheduleEntryId
           ? [
               scheduleUseCase.updateEntry(scheduleEntryId, {
-                startTime: preferredStart,
+                startTime: actualStart,
                 endTime,
               }),
             ]
@@ -1061,13 +1113,15 @@ export default function PlannerPage() {
       ]);
 
       if (editingTaskId === taskId) {
-        setTaskPreferredStart(preferredStart);
+        setTaskPreferredStart(actualStart);
         setTaskDuration(durationMin);
       }
 
       await reload();
     } catch (err) {
-      setPlanMessage(String(err));
+      const message = getReadableApiError(err, 'Не удалось изменить время задачи.');
+      setPlanMessage(message);
+      showTimelineNotice(message);
       await reload();
     } finally {
       dragPreviewRef.current = {};
@@ -1097,8 +1151,10 @@ export default function PlannerPage() {
       initialClientY: e.clientY,
       initialStart: new Date(event.start),
       initialEnd: new Date(event.end),
+      blockedReason: null,
     };
     setDraggingEventId(event.id);
+    setTimelineNotice('');
     setDragGuide({
       top: `${((mode === 'resize-end' ? event.end.getHours() * 60 + event.end.getMinutes() : event.start.getHours() * 60 + event.start.getMinutes()) / DAY_MINUTES) * 100}%`,
       label: formatTimelineTime(mode === 'resize-end' ? event.end : event.start),
@@ -1129,18 +1185,39 @@ export default function PlannerPage() {
       const originalEnd = state.initialEnd.getTime();
       const durationMs = originalEnd - originalStart;
       const minDurationMs = SLOT_MINUTES * 60000;
+      const deltaMs = deltaMinutes * 60000;
 
       let nextStartMs = originalStart;
       let nextEndMs = originalEnd;
+      let blockedReason: string | null = null;
 
       if (state.mode === 'move') {
-        nextStartMs = clamp(originalStart + deltaMinutes * 60000, dayStart, dayEnd - durationMs);
+        const rawStartMs = originalStart + deltaMs;
+        if (rawStartMs < dayStart) {
+          blockedReason = 'Нельзя переместить задачу раньше начала дня';
+        } else if (rawStartMs > dayEnd - durationMs) {
+          blockedReason = 'Задача должна полностью помещаться в выбранный день';
+        }
+        nextStartMs = clamp(rawStartMs, dayStart, dayEnd - durationMs);
         nextEndMs = nextStartMs + durationMs;
       } else if (state.mode === 'resize-start') {
-        nextStartMs = clamp(originalStart + deltaMinutes * 60000, dayStart, originalEnd - minDurationMs);
+        const rawStartMs = originalStart + deltaMs;
+        if (rawStartMs < dayStart) {
+          blockedReason = 'Нельзя поставить начало раньше начала дня';
+        } else if (rawStartMs > originalEnd - minDurationMs) {
+          blockedReason = `Минимальная длительность задачи — ${SLOT_MINUTES} минут`;
+        }
+        nextStartMs = clamp(rawStartMs, dayStart, originalEnd - minDurationMs);
       } else {
-        nextEndMs = clamp(originalEnd + deltaMinutes * 60000, originalStart + minDurationMs, dayEnd);
+        const rawEndMs = originalEnd + deltaMs;
+        if (rawEndMs < originalStart + minDurationMs) {
+          blockedReason = `Минимальная длительность задачи — ${SLOT_MINUTES} минут`;
+        } else if (rawEndMs > dayEnd) {
+          blockedReason = 'Задача должна полностью помещаться в выбранный день';
+        }
+        nextEndMs = clamp(rawEndMs, originalStart + minDurationMs, dayEnd);
       }
+      state.blockedReason = blockedReason;
 
       const nextPreview = {
         [state.eventId]: {
@@ -1157,6 +1234,8 @@ export default function PlannerPage() {
       setDragGuide({
         top: `${(guideMinutes / DAY_MINUTES) * 100}%`,
         label: formatTimelineTime(state.mode === 'resize-end' ? new Date(nextEndMs) : new Date(nextStartMs)),
+        isLimited: Boolean(blockedReason),
+        message: blockedReason ?? undefined,
       });
     }
 
@@ -1178,6 +1257,10 @@ export default function PlannerPage() {
         preview.end.getTime() !== state.initialEnd.getTime();
 
       if (!changed) {
+        if (state.blockedReason) {
+          setPlanMessage(state.blockedReason);
+          showTimelineNotice(state.blockedReason);
+        }
         dragPreviewRef.current = {};
         setDragPreview({});
         setDraggingEventId(null);
@@ -1207,8 +1290,12 @@ export default function PlannerPage() {
       const snapshot = await scheduleUseCase.saveSnapshot('before_rebuild');
       setSnapshots([snapshot]);
       const rebuild = await scheduleUseCase.rebuild(fromIso, toIso, scheduleMode, breakDurationMin);
-      const range = await scheduleUseCase.getWeek(fromIso, toIso);
+      const [range, taskRes] = await Promise.all([
+        scheduleUseCase.getWeek(fromIso, toIso),
+        tasksUseCase.list(),
+      ]);
       setScheduleEntries(range.entries);
+      setTasks(taskRes.items);
       const timeBlockEntries = range.entries.filter((entry) => entry.entryType === 'time_block').length;
       const taskEntries = range.entries.filter((entry) => entry.entryType === 'task').length;
       const conflictText = rebuild.conflicts.length > 0 ? rebuild.conflicts.join(', ') : 'нет';
@@ -1222,7 +1309,7 @@ export default function PlannerPage() {
       setCalendarSyncMessage('');
       recommendationsApi.generate(fromIso, toIso, true).then(() => refreshBadge()).catch(() => {});
     } catch (err) {
-      setPlanMessage(String(err));
+      setPlanMessage(getReadableApiError(err, 'Не удалось перестроить расписание.'));
     } finally {
       setVersionAction(null);
       setSyncing(false);
@@ -1239,7 +1326,7 @@ export default function PlannerPage() {
       setShowCalendarSyncOffer(false);
       setCalendarSyncMessage(`Google Calendar обновлён: создано ${result.created}, обновлено ${result.updated}, удалено ${result.deleted}.`);
     } catch (error) {
-      setCalendarSyncMessage(error instanceof Error ? error.message : 'Не удалось синхронизировать Google Calendar.');
+      setCalendarSyncMessage(getReadableApiError(error, 'Не удалось синхронизировать Google Calendar.'));
     } finally {
       setSyncingCalendar(false);
     }
@@ -1254,7 +1341,7 @@ export default function PlannerPage() {
       await refreshBadge();
       setPlanMessage('Рекомендации по конфликтам сформированы. Откройте раздел «Советы».');
     } catch (err) {
-      setPlanMessage(err instanceof Error ? err.message : 'Не удалось сформировать рекомендации.');
+      setPlanMessage(getReadableApiError(err, 'Не удалось сформировать рекомендации.'));
     } finally {
       setSyncing(false);
     }
@@ -1268,7 +1355,7 @@ export default function PlannerPage() {
       setPlanMessage(`Текущая версия расписания сохранена: ${new Date(snapshot.createdAt).toLocaleString('ru-RU')} · ${snapshot.itemsCount} записей.`);
       await reload();
     } catch (err) {
-      setPlanMessage(String(err));
+      setPlanMessage(getReadableApiError(err, 'Не удалось сохранить версию расписания.'));
     } finally {
       setVersionAction(null);
       setSyncing(false);
@@ -1288,7 +1375,7 @@ export default function PlannerPage() {
       );
       await reload();
     } catch (err) {
-      setPlanMessage(String(err));
+      setPlanMessage(getReadableApiError(err, 'Не удалось восстановить версию расписания.'));
     } finally {
       setVersionAction(null);
       setSyncing(false);
@@ -1306,8 +1393,9 @@ export default function PlannerPage() {
           id: entry.id,
           sourceId: task.id,
           title: task.title,
-          meta: `Задача • приоритет ${task.priority} • ${formatDurationMinutes(task.durationMin)}${task.deadline ? ` • дедлайн ${formatTime(task.deadline)}` : ''}`,
+          meta: `Задача • приоритет ${task.priority} • ${formatTime(entry.startTime)}-${formatTime(entry.endTime)} • ${formatScheduledTaskDuration(entry.startTime, entry.endTime, task.durationMin)}${task.deadline ? ` • дедлайн ${formatTime(task.deadline)}` : ''}`,
           at: entry.startTime,
+          endAt: entry.endTime,
         };
       })
       .filter((item): item is PlannerItem => !!item);
@@ -1315,14 +1403,15 @@ export default function PlannerPage() {
     const scheduledTaskIds = new Set(scheduledTaskItems.map((item) => item.sourceId));
 
     const fallbackTaskItems = tasks
-      .filter((task) => !scheduledTaskIds.has(task.id))
+      .filter((task) => !scheduledTaskIds.has(task.id) && task.status !== 'done' && task.status !== 'cancelled')
       .map<PlannerItem>((task) => ({
         kind: 'task',
         id: task.id,
         sourceId: task.id,
         title: task.title,
-        meta: `Задача • приоритет ${task.priority} • ${formatDurationMinutes(task.durationMin)}${task.deadline ? ` • дедлайн ${formatTime(task.deadline)}` : ''}`,
-        at: task.preferredStart ?? task.deadline,
+        meta: `${task.actualStart ? 'Точное время не размещено • ' : ''}Задача • приоритет ${task.priority} • ${formatDurationMinutes(task.durationMin)}${task.deadline ? ` • дедлайн ${formatTime(task.deadline)}` : ''}`,
+        at: task.actualStart ?? null,
+        endAt: task.actualStart ? new Date(new Date(task.actualStart).getTime() + task.durationMin * 60000).toISOString() : null,
       }));
 
     const dayKeys = listDayKeysBetween(planFrom, planTo);
@@ -1335,6 +1424,7 @@ export default function PlannerPage() {
           title: block.title,
           meta: `Блок • ${translateBlockType(block.type)} • ${formatTime(segment.start)}-${formatTime(segment.end)}`,
           at: segment.start.toISOString(),
+          endAt: segment.end.toISOString(),
         })),
       ),
     );
@@ -1389,15 +1479,76 @@ export default function PlannerPage() {
     [plannerItems],
   );
 
+  const unplacedTasks = useMemo(
+    () => tasks.filter((task) =>
+      task.status === 'pending'
+      && task.scheduledMinutes === 0,
+    ),
+    [tasks],
+  );
+
   const conflictTasks = useMemo(() => {
+    const byId = new Map<string, Task>();
+
+    for (const task of unplacedTasks) {
+      byId.set(task.id, task);
+    }
+
     if (conflictDetails.length > 0) {
       const idSet = new Set(conflictDetails.map((conflict) => conflict.taskId));
-      return tasks.filter((task) => idSet.has(task.id) && task.status !== 'done' && task.status !== 'cancelled');
+      for (const task of tasks) {
+        if (idSet.has(task.id) && task.status !== 'done' && task.status !== 'cancelled') {
+          byId.set(task.id, task);
+        }
+      }
     }
-    if (lastConflictTitles.length === 0) return [] as Task[];
-    const titleSet = new Set(lastConflictTitles);
-    return tasks.filter((task) => titleSet.has(task.title) && task.status !== 'done' && task.status !== 'cancelled');
-  }, [conflictDetails, lastConflictTitles, tasks]);
+
+    if (lastConflictTitles.length > 0) {
+      const titleSet = new Set(lastConflictTitles);
+      for (const task of tasks) {
+        if (titleSet.has(task.title) && task.status !== 'done' && task.status !== 'cancelled') {
+          byId.set(task.id, task);
+        }
+      }
+    }
+
+    return Array.from(byId.values());
+  }, [conflictDetails, lastConflictTitles, tasks, unplacedTasks]);
+
+  const displayedConflictDetails = useMemo<ScheduleConflictDetail[]>(() => {
+    const byTaskId = new Map(conflictDetails.map((conflict) => [conflict.taskId, conflict]));
+
+    for (const task of conflictTasks) {
+      if (byTaskId.has(task.id)) continue;
+
+      byTaskId.set(task.id, {
+        taskId: task.id,
+        taskTitle: task.title,
+        durationMin: task.durationMin,
+        deadline: task.deadline,
+        reasonCode: 'NO_FREE_SLOT',
+        humanReason: task.actualStart
+          ? `У задачи указано точное время ${formatDateTime(task.actualStart)}, но она ещё не встроена в расписание. Запустите сжатие расписания или измените точное время.`
+          : 'Задача создана, но пока не имеет места в расписании. Запустите сжатие расписания или задайте точное время начала.',
+        possibleActions: task.actualStart
+          ? ['Проверить точное время начала', 'Запустить сжатие расписания', 'Изменить длительность или дедлайн']
+          : ['Запустить сжатие расписания', 'Задать точное время начала', 'Изменить длительность или дедлайн'],
+      });
+    }
+
+    return Array.from(byTaskId.values());
+  }, [conflictDetails, conflictTasks]);
+
+  useEffect(() => {
+    if (searchParams.get('focus') !== 'conflicts') return;
+    if (initialLoading || conflictTasks.length === 0) return;
+
+    const handle = window.setTimeout(() => {
+      conflictPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+
+    return () => window.clearTimeout(handle);
+  }, [conflictTasks.length, initialLoading, searchParams]);
 
   const taskPreferredStartDisabledTimes = useMemo(() => {
     const dateValue = toDateInputValue(taskPreferredStart);
@@ -1415,7 +1566,9 @@ export default function PlannerPage() {
 
     const rawEvents: TimelineEvent[] = [];
     const scheduledTaskIds = new Set<string>();
-    const hasScheduleTimeBlocks = dayEntries.some((entry) => entry.entryType === 'time_block');
+    const renderedBlockSegments = new Set<string>();
+    const blockSegmentKey = (blockId: string, start: Date, end: Date) =>
+      `${blockId}:${start.toISOString()}:${end.toISOString()}`;
 
     for (const entry of dayEntries) {
       const clipped = clipToDay(new Date(entry.startTime), new Date(entry.endTime), dayStart, dayEnd);
@@ -1423,6 +1576,7 @@ export default function PlannerPage() {
       if (entry.entryType === 'time_block' && entry.timeBlockId) {
         const block = blocks.find((item) => item.id === entry.timeBlockId);
         if (!block) continue;
+        renderedBlockSegments.add(blockSegmentKey(block.id, clipped.start, clipped.end));
         rawEvents.push({
           id: entry.id,
           sourceId: block.id,
@@ -1457,22 +1611,48 @@ export default function PlannerPage() {
       }
     }
 
-    if (!hasScheduleTimeBlocks) {
-      for (const block of blocks.filter((b) => b.isActive)) {
-        for (const segment of buildBlockSegmentsForDay(block, timelineDay)) {
-          rawEvents.push({
-            id: `block-${block.id}-${segment.start.toISOString()}`,
-            sourceId: block.id,
-            scheduleEntryId: null,
-            kind: 'timeBlock',
-            source: 'manual',
-            title: block.title,
-            start: segment.start,
-            end: segment.end,
-            color: block.color || '#D8D8D8',
-            meta: translateBlockType(block.type),
-          });
-        }
+    for (const task of tasks.filter((item) =>
+      !scheduledTaskIds.has(item.id) &&
+      item.status !== 'done' &&
+      item.status !== 'cancelled' &&
+      item.actualStart
+    )) {
+      const start = new Date(task.actualStart!);
+      const end = new Date(start.getTime() + task.durationMin * 60000);
+      if (!intersectsDay(start, end, dayStart, dayEnd)) continue;
+
+      const clipped = clipToDay(start, end, dayStart, dayEnd);
+      rawEvents.push({
+        id: `preferred-${task.id}`,
+        sourceId: task.id,
+        scheduleEntryId: null,
+        kind: 'task',
+        source: 'preferred',
+        title: task.title,
+        start: clipped.start,
+        end: clipped.end,
+        color: taskColor(task.priority, isDark),
+        meta: `ожидает планирования • приоритет ${task.priority} • ${formatDurationMinutes(task.durationMin)}`,
+      });
+    }
+
+    for (const block of blocks.filter((b) => b.isActive)) {
+      for (const segment of buildBlockSegmentsForDay(block, timelineDay)) {
+        const clipped = clipToDay(segment.start, segment.end, dayStart, dayEnd);
+        const key = blockSegmentKey(block.id, clipped.start, clipped.end);
+        if (renderedBlockSegments.has(key)) continue;
+        rawEvents.push({
+          id: `block-${block.id}-${clipped.start.toISOString()}`,
+          sourceId: block.id,
+          scheduleEntryId: null,
+          kind: 'timeBlock',
+          source: 'manual',
+          title: block.title,
+          start: clipped.start,
+          end: clipped.end,
+          color: block.color || '#D8D8D8',
+          meta: translateBlockType(block.type),
+        });
       }
     }
 
@@ -1611,7 +1791,7 @@ export default function PlannerPage() {
       setTimelineDay={setTimelineDay}
       timelineEvents={timelineEvents}
       conflictTasks={conflictTasks}
-      conflictDetails={conflictDetails}
+      conflictDetails={displayedConflictDetails}
       tasks={tasks}
       blocks={blocks}
       planMessage={planMessage}
@@ -1635,8 +1815,8 @@ export default function PlannerPage() {
         <div className={styles.topBarTitle}>Планировщик</div>
         <div className={styles.spacer} />
         <div className={styles.pillToggle}>
-          <button type="button" className={viewMode === 'week' ? styles.pillActive : ''} onClick={() => setViewMode('week')}>Неделя</button>
           <button type="button" className={viewMode === 'day' ? styles.pillActive : ''} onClick={() => setViewMode('day')}>День</button>
+          <button type="button" className={viewMode === 'week' ? styles.pillActive : ''} onClick={() => setViewMode('week')}>Неделя</button>
           <button type="button" className={viewMode === 'agenda' ? styles.pillActive : ''} onClick={() => setViewMode('agenda')}>Лента</button>
         </div>
         <button
@@ -1727,23 +1907,15 @@ export default function PlannerPage() {
 
         {/* Conflict banner */}
         {conflictTasks.length > 0 && (
-          <div className={styles.conflictBanner}>
+          <div ref={conflictPanelRef} className={styles.conflictBanner}>
             <div className={styles.conflictBannerHead}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <span className={styles.conflictBannerTitle}>Неразмещённые задачи</span>
               <span className={styles.conflictCount}>{conflictTasks.length}</span>
             </div>
-            <p className={styles.conflictSubtext}>Эти задачи не удалось встроить в расписание. Измените длительность, дедлайн или желаемое время.</p>
+            <p className={styles.conflictSubtext}>Эти задачи не удалось встроить в расписание. Измените длительность, дедлайн или точное время начала.</p>
             <div className={styles.conflictItems}>
-              {(conflictDetails.length > 0 ? conflictDetails : conflictTasks.map((task) => ({
-                taskId: task.id,
-                taskTitle: task.title,
-                durationMin: task.durationMin,
-                deadline: task.deadline,
-                reasonCode: 'NO_FREE_SLOT' as const,
-                humanReason: 'Задачу не удалось встроить в текущее расписание.',
-                possibleActions: ['Изменить параметры задачи', 'Запустить сжатие расписания'],
-              }))).map((conflict) => (
+              {displayedConflictDetails.map((conflict) => (
                 <div key={conflict.taskId} className={styles.conflictItem}>
                   <span className={styles.conflictDot} />
                   <div className={styles.conflictItemBody}>
@@ -1760,6 +1932,7 @@ export default function PlannerPage() {
                   </div>
                   <div className={styles.conflictItemActions}>
                     <button type="button" className={styles.conflictEditLink} onClick={() => void beginEditTask(conflict.taskId)}>Изменить задачу</button>
+                    <button type="button" className={styles.conflictEditLink} onClick={() => void runAutoPlan()} disabled={versionAction === 'save'}>Сжать расписание</button>
                     <button type="button" className={styles.conflictEditLink} onClick={() => void generateConflictRecommendations()}>Сформировать рекомендацию</button>
                   </div>
                 </div>
@@ -1816,8 +1989,18 @@ export default function PlannerPage() {
                         </>
                       )}
                       {dragGuide && (
-                        <div className={styles.dragGuideLine} style={{ top: dragGuide.top }}>
-                          <span className={styles.dragGuideLabel}>{dragGuide.label}</span>
+                        <div
+                          className={`${styles.dragGuideLine}${dragGuide.isLimited ? ' ' + styles.dragGuideLineLimited : ''}`}
+                          style={{ top: dragGuide.top }}
+                        >
+                          <span className={styles.dragGuideLabel}>
+                            {dragGuide.message ? `${dragGuide.label} · ${dragGuide.message}` : dragGuide.label}
+                          </span>
+                        </div>
+                      )}
+                      {timelineNotice && (
+                        <div className={styles.timelineNotice} role="status" aria-live="polite">
+                          {timelineNotice}
                         </div>
                       )}
                       {visibleTimelineEvents.map((event) => {
@@ -1835,7 +2018,8 @@ export default function PlannerPage() {
                               isGoogleCalendarEvent(event) ? styles.timelineGoogleEvent : '',
                               draggingEventId === event.id ? styles.timelineEventDragging : '',
                               event.kind === 'timeBlock' && event.meta === 'personal' ? styles.timelinePersonalBlock : '',
-                              selectedItem?.sourceId === event.sourceId ? styles.timelineEventSelected : '',
+                              selectedItem?.sourceId === event.sourceId && event.kind === 'task' ? styles.timelineTaskSelected : '',
+                              selectedItem?.sourceId === event.sourceId && event.kind === 'timeBlock' ? styles.timelineBlockSelected : '',
                             ].filter(Boolean).join(' ')}
                             style={{
                               top: `${(visualTopMinutes / 1440) * 100}%`,
@@ -1997,6 +2181,7 @@ export default function PlannerPage() {
                         >
                           <div className={styles.agendaTime}>
                             <div className={styles.agendaTimeStart}>{item.at ? formatTime(item.at) : '–'}</div>
+                            {item.endAt && <div className={styles.agendaTimeEnd}>{formatTime(item.endAt)}</div>}
                           </div>
                           <div className={styles.agendaBody}>
                             <div className={styles.agendaTitle}>{item.title}</div>
@@ -2032,10 +2217,13 @@ export default function PlannerPage() {
                       <span className={`${styles.slotChip}${entry.entryType === 'time_block' ? ' ' + styles.slotChipBlock : ''}`}>
                         {entry.entryType === 'task' ? 'TASK' : 'BLOCK'}
                       </span>
-                      <span className={styles.slotStatus} style={{
-                        background: entry.status === 'planned' ? '#ECFDF5' : entry.status === 'done' ? '#F0F0F0' : '#FFFBEB',
-                        color: entry.status === 'planned' ? 'var(--success)' : entry.status === 'done' ? 'var(--text-sec)' : 'var(--warning)',
-                      }}>
+                      <span className={`${styles.slotStatus} ${
+                        entry.status === 'planned'
+                          ? styles.slotStatusPlanned
+                          : entry.status === 'done'
+                            ? styles.slotStatusDone
+                            : styles.slotStatusPending
+                      }`}>
                         {translateScheduleValue(entry.status)}
                       </span>
                       <span className={styles.slotTime}>{new Date(entry.startTime).toLocaleString('ru-RU')} – {new Date(entry.endTime).toLocaleString('ru-RU')}</span>
@@ -2083,10 +2271,10 @@ export default function PlannerPage() {
                       <span className={styles.inspectorValue}>{new Date(inspectedTask.deadline).toLocaleDateString('ru-RU')}</span>
                     </div>
                   )}
-                  {inspectedTask.preferredStart && (
+                  {inspectedTask.actualStart && (
                     <div className={styles.inspectorRow}>
                       <span className={styles.inspectorLabel}>Начало</span>
-                      <span className={styles.inspectorValue}>{formatTime(inspectedTask.preferredStart)}</span>
+                      <span className={styles.inspectorValue}>{formatTime(inspectedTask.actualStart)}</span>
                     </div>
                   )}
                   <div className={styles.inspectorActions}>
@@ -2113,7 +2301,7 @@ export default function PlannerPage() {
                   </div>
                   <div className={styles.inspectorRow}>
                     <span className={styles.inspectorLabel}>Занятость</span>
-                    <span className={styles.inspectorValue}>{inspectedBlock.type === 'personal' ? 'Не блокирует задачи' : 'Блокирует время'}</span>
+                    <span className={styles.inspectorValue}>{describeAvailabilityMode(inspectedBlock.availabilityMode)}</span>
                   </div>
                   <div className={styles.inspectorRow}>
                     <span className={styles.inspectorLabel}>Начало</span>
@@ -2253,6 +2441,19 @@ export default function PlannerPage() {
                 <input type="checkbox" checked={blockIsFixed} onChange={(e) => setBlockIsFixed(e.target.checked)} />
                 Фиксированный
               </label>
+            </div>
+            <div className={styles.formField}>
+              <label className={styles.formLabel} htmlFor="planner-block-availability">Влияние на задачи</label>
+              <select
+                id="planner-block-availability"
+                className={styles.formSelect}
+                value={blockAvailabilityMode}
+                onChange={(e) => setBlockAvailabilityMode(e.target.value as TimeBlock['availabilityMode'])}
+              >
+                <option value="visual_only">Не блокирует задачи</option>
+                <option value="blocks_time">Блокирует задачи</option>
+                <option value="allows_tasks">Рабочая зона без расширения рабочего времени</option>
+              </select>
             </div>
             <button type="submit" className={styles.primaryBtn}>
               {editingTimeBlockId ? 'Обновить блок' : 'Сохранить блок'}

@@ -51,20 +51,6 @@ export class NotificationsService {
     });
   }
 
-  @OnEvent('eod.rescheduled')
-  async onEodRescheduled(payload: {
-    user: { id: string; email: string; name: string };
-    movedCount: number;
-    overdueCount: number;
-    rescheduledTitles: string[];
-  }) {
-    await this.sendEodRescheduleNotification(payload.user, {
-      movedCount: payload.movedCount,
-      overdueCount: payload.overdueCount,
-      rescheduledTitles: payload.rescheduledTitles,
-    });
-  }
-
   async savePushSubscription(
     userId: string,
     sub: { endpoint: string; p256dh: string; auth: string },
@@ -147,100 +133,6 @@ export class NotificationsService {
     }
 
     return sentCount;
-  }
-
-  async sendEodRescheduleNotification(
-    user: { id: string; email: string; name: string },
-    data: { movedCount: number; overdueCount: number; rescheduledTitles: string[] },
-  ): Promise<void> {
-    const { movedCount, overdueCount, rescheduledTitles } = data;
-    const dashboardUrl = `${this.frontendUrl}/app/dashboard`;
-
-    const title = `LineUP: ${movedCount > 0 ? `${movedCount} задач перенесено` : 'Просроченные задачи'}`;
-    const body = [
-      movedCount > 0 ? `${movedCount} задач перенесено на ближайшие дни` : null,
-      overdueCount > 0 ? `${overdueCount} задач с истёкшим дедлайном пропущено` : null,
-    ].filter(Boolean).join('. ');
-
-    // Email
-    await this.sendEodRescheduleEmail({
-      to: user.email,
-      userName: user.name,
-      movedCount,
-      overdueCount,
-      rescheduledTitles,
-      dashboardUrl,
-    });
-
-    // Push
-    await this.sendPushToUser(user.id, {
-      title,
-      body,
-      url: '/app/dashboard',
-      type: NotificationType.schedule_changed,
-    });
-
-    // In-app
-    await this.prisma.notificationLog.create({
-      data: {
-        userId: user.id,
-        channel: NotificationChannel.in_app,
-        type: NotificationType.schedule_changed,
-        title,
-        message: body,
-        status: NotificationStatus.sent,
-        sentAt: new Date(),
-      },
-    });
-  }
-
-  private async sendEodRescheduleEmail(input: {
-    to: string;
-    userName: string;
-    movedCount: number;
-    overdueCount: number;
-    rescheduledTitles: string[];
-    dashboardUrl: string;
-  }): Promise<void> {
-    const { to, userName, movedCount, overdueCount, rescheduledTitles, dashboardUrl } = input;
-    const subject = `📅 LineUP: ${movedCount} задач перенесено на сегодня`;
-
-    const taskList = rescheduledTitles.slice(0, 8).map((t) => `<li>${t}</li>`).join('');
-    const moreCount = rescheduledTitles.length > 8 ? rescheduledTitles.length - 8 : 0;
-
-    const html = `
-      <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 24px; background: #fff; border-radius: 12px; border: 1px solid #e5e7eb;">
-        <div style="font-size: 22px; font-weight: 700; color: #111; margin-bottom: 8px;">📅 Расписание обновлено</div>
-        <p style="color: #374151; font-size: 15px; margin: 0 0 20px;">
-          Привет, ${userName}!<br/>Вчерашние незавершённые задачи были автоматически перенесены вперёд.
-        </p>
-        ${movedCount > 0 ? `
-        <div style="background: #f0fdf4; border-left: 4px solid #22c55e; border-radius: 8px; padding: 16px 20px; margin-bottom: 16px;">
-          <div style="font-weight: 700; color: #111; font-size: 15px; margin-bottom: 8px;">Перенесено задач: ${movedCount}</div>
-          ${taskList ? `<ul style="margin: 0; padding-left: 20px; color: #374151; font-size: 14px; line-height: 1.8;">${taskList}${moreCount > 0 ? `<li style="color: #6b7280;">...и ещё ${moreCount}</li>` : ''}</ul>` : ''}
-        </div>` : ''}
-        ${overdueCount > 0 ? `
-        <div style="background: #fef2f2; border-left: 4px solid #dc2626; border-radius: 8px; padding: 16px 20px; margin-bottom: 16px;">
-          <div style="font-weight: 700; color: #111; font-size: 15px;">Пропущено задач с истёкшим дедлайном: ${overdueCount}</div>
-          <div style="color: #6b7280; font-size: 13px; margin-top: 4px;">Эти задачи не перенесены — дедлайн уже прошёл.</div>
-        </div>` : ''}
-        <div style="margin: 0 0 24px;">
-          <a href="${dashboardUrl}" style="display: inline-block; background: #5B6CF9; color: #fff; text-decoration: none; padding: 12px 20px; border-radius: 10px; font-size: 15px; font-weight: 700;">
-            Открыть дашборд
-          </a>
-        </div>
-        <p style="color: #6b7280; font-size: 13px; margin: 0;">
-          Это письмо отправлено автоматически сервисом <strong>LineUP</strong>.
-        </p>
-      </div>
-    `;
-
-    if (this.resend) {
-      await this.resend.emails.send({ from: this.fromEmail, to, subject, html });
-      this.logger.log(`EOD reschedule email sent to ${to}: moved=${movedCount} overdue=${overdueCount}`);
-    } else {
-      this.logger.warn(`[DEV] EOD email not sent (no RESEND_API_KEY). Would send to ${to}: ${subject}`);
-    }
   }
 
   async sendTestEmail(input: { to: string; userName: string }): Promise<void> {

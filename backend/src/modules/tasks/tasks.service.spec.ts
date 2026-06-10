@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { TasksService } from './tasks.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { EntrySource, EntryType, TaskStatus } from '@prisma/client';
 
 describe('TasksService', () => {
   let service: TasksService;
@@ -21,6 +22,17 @@ describe('TasksService', () => {
       taskTag: {
         createMany: jest.fn().mockResolvedValue({ count: 0 }),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      user: {
+        findUnique: jest.fn(),
+      },
+      timeBlock: {
+        findMany: jest.fn(),
+      },
+      scheduleEntry: {
+        findMany: jest.fn(),
+        create: jest.fn(),
+        deleteMany: jest.fn(),
       },
       $transaction: jest.fn(async (arg: any) => Array.isArray(arg) ? Promise.all(arg) : arg(prisma)),
     };
@@ -98,6 +110,66 @@ describe('TasksService', () => {
         durationMin: 60,
       }),
     }));
+  });
+
+  it('create() with exact actualStart creates a schedule entry immediately', async () => {
+    const actualStart = new Date('2026-05-11T10:00:00.000Z');
+    const createdTask = { id: 'task-1' };
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValueOnce({
+      timezone: 'UTC',
+      preferredDayStart: new Date('1970-01-01T09:00:00.000Z'),
+      preferredDayEnd: new Date('1970-01-01T20:00:00.000Z'),
+    } as never);
+    jest.spyOn(prisma.timeBlock, 'findMany').mockResolvedValueOnce([] as never);
+    jest.spyOn(prisma.scheduleEntry, 'findMany').mockResolvedValueOnce([] as never);
+    jest.spyOn(prisma.task, 'create').mockResolvedValueOnce(createdTask as never);
+    jest.spyOn(prisma.scheduleEntry, 'create').mockResolvedValueOnce({ id: 'entry-1' } as never);
+    jest.spyOn(prisma.task, 'findUniqueOrThrow').mockResolvedValueOnce({ ...createdTask, taskTags: [] } as never);
+
+    await service.create('user-1', {
+      title: 'Exact task',
+      durationMin: 60,
+      actualStart,
+    });
+
+    expect(prisma.task.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: TaskStatus.scheduled,
+        scheduledMinutes: 60,
+        actualStart,
+      }),
+    }));
+    expect(prisma.scheduleEntry.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        userId: 'user-1',
+        taskId: 'task-1',
+        entryType: EntryType.task,
+        source: EntrySource.manual,
+        startTime: actualStart,
+        endTime: new Date('2026-05-11T11:00:00.000Z'),
+      }),
+    }));
+  });
+
+  it('create() with exact actualStart outside work hours throws CONFLICT before creating task', async () => {
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValueOnce({
+      timezone: 'UTC',
+      preferredDayStart: new Date('1970-01-01T09:00:00.000Z'),
+      preferredDayEnd: new Date('1970-01-01T20:00:00.000Z'),
+    } as never);
+    jest.spyOn(prisma.timeBlock, 'findMany').mockResolvedValueOnce([] as never);
+    jest.spyOn(prisma.scheduleEntry, 'findMany').mockResolvedValueOnce([] as never);
+
+    await expect(service.create('user-1', {
+      title: 'Late task',
+      durationMin: 60,
+      actualStart: new Date('2026-05-11T19:45:00.000Z'),
+    })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'Выбранное время не помещается в рабочие часы профиля',
+    });
+
+    expect(prisma.task.create).not.toHaveBeenCalled();
   });
 
   it('getById() with wrong userId throws NOT_FOUND', async () => {

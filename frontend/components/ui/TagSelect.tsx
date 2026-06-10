@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Tag } from '@/types/api';
 import { TagsApi } from '@/lib/api/tags-api';
 import styles from './TagSelect.module.scss';
@@ -36,8 +36,7 @@ export function TagSelect({ tags, selectedIds, onChange, tagsApi, onTagCreated }
     onChange(selectedIds.includes(id) ? selectedIds.filter((s) => s !== id) : [...selectedIds, id]);
   }
 
-  async function handleCreate(e: FormEvent) {
-    e.preventDefault();
+  async function createTag() {
     if (!newName.trim()) return;
     setCreating(true);
     try {
@@ -49,6 +48,13 @@ export function TagSelect({ tags, selectedIds, onChange, tagsApi, onTagCreated }
     } finally {
       setCreating(false);
     }
+  }
+
+  function handleCreateKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    e.stopPropagation();
+    void createTag();
   }
 
   const selected = tags.filter((t) => selectedIds.includes(t.id));
@@ -111,7 +117,7 @@ export function TagSelect({ tags, selectedIds, onChange, tagsApi, onTagCreated }
           <div className={styles.divider} />
 
           <div className={styles.createSection}>
-            <form className={styles.createRow} onSubmit={(e) => void handleCreate(e)}>
+            <div className={styles.createRow}>
               <input
                 className={styles.createInput}
                 type="text"
@@ -120,15 +126,21 @@ export function TagSelect({ tags, selectedIds, onChange, tagsApi, onTagCreated }
                 onChange={(e) => setNewName(e.target.value)}
                 maxLength={50}
                 onClick={(e) => e.stopPropagation()}
+                onKeyDown={handleCreateKeyDown}
               />
               <button
-                type="submit"
+                type="button"
                 className={styles.createBtn}
                 disabled={creating || !newName.trim()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void createTag();
+                }}
               >
                 {creating ? '...' : '+ Создать'}
               </button>
-            </form>
+            </div>
             <div className={styles.colorPresets}>
               {PRESET_COLORS.map((c) => (
                 <button

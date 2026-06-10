@@ -13,6 +13,7 @@ export function toTimeBlockResponse(tb: TimeBlock) {
     repeatRule: tb.repeatRule,
     isFixed: tb.isFixed,
     isActive: tb.isActive,
+    availabilityMode: tb.availabilityMode,
     createdAt: tb.createdAt.toISOString(),
     updatedAt: tb.updatedAt.toISOString(),
   };
@@ -31,6 +32,7 @@ export function toTimeBlockListItem(tb: TimeBlock) {
     repeatRule: tb.repeatRule,
     isFixed: tb.isFixed,
     isActive: tb.isActive,
+    availabilityMode: tb.availabilityMode,
     createdAt: tb.createdAt.toISOString(),
     updatedAt: tb.updatedAt.toISOString(),
   };

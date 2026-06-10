@@ -36,7 +36,7 @@ export class RecommendationResponseDto {
   @ApiProperty({ nullable: true }) reason!: string | null;
   @ApiProperty() priority!: number;
   @ApiProperty({ nullable: true }) targetDate!: string | null;
-  @ApiProperty() isApplied!: boolean;
+  @ApiProperty() status!: boolean;
   @ApiProperty() createdAt!: string;
   @ApiProperty({ nullable: true }) appliedAt!: string | null;
   @ApiProperty({ type: RecommendationImpactDto }) impact!: RecommendationImpactDto;

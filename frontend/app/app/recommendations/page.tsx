@@ -8,6 +8,7 @@ import { useRecommendationsBadge } from '@/contexts/recommendations-badge';
 import { PlanningImpact, Recommendation } from '@/types/api';
 import { RecommendationsUseCase } from '@/use-cases/recommendations-use-case';
 import { ScheduleUseCase } from '@/use-cases/schedule-use-case';
+import { getReadableApiError } from '@/lib/api-error';
 import styles from './page.module.scss';
 
 function toDateInputValue(value: Date) {
@@ -70,7 +71,7 @@ const STATUS_CONFIG: Record<RecommendationStatus, { label: string; className: st
 const TYPE_ORDER = ['reduce_load', 'reschedule_day', 'add_buffer', 'move_task', 'split_task'];
 
 function getRecommendationStatus(item: Recommendation, stale: boolean): RecommendationStatus {
-  if (item.isApplied) return 'applied';
+  if (item.status) return 'applied';
   if (item.affectedTasks.length === 0) return 'blocked';
   if (stale) return 'stale';
   return 'new';
@@ -159,8 +160,8 @@ function MobileRecommendationsView({
   rollbackSnapshotByRecommendation: Record<string, string>;
   restoringId: string | null;
 }) {
-  const newCount = items.filter((item) => !item.isApplied).length;
-  const appliedCount = items.filter((item) => item.isApplied).length;
+  const newCount = items.filter((item) => !item.status).length;
+  const appliedCount = items.filter((item) => item.status).length;
   const bestImpact = items.reduce((max, item) => Math.max(max, Math.abs(item.impact.weekLoadBefore - item.impact.weekLoadAfter)), 0);
 
   return (
@@ -294,7 +295,7 @@ function MobileRecCard({
 
   return (
     <div
-      className={`${styles.mobileCard} ${item.isApplied ? styles.mobileCardApplied : ''}`}
+      className={`${styles.mobileCard} ${item.status ? styles.mobileCardApplied : ''}`}
       style={{ '--accent': tc.accent } as React.CSSProperties}
     >
       <div className={styles.mobileCardAccent} />
@@ -319,13 +320,13 @@ function MobileRecCard({
       )}
 
       {/* Title + description */}
-      <div className={`${styles.mobileCardTitle} ${item.isApplied ? styles.dimmed : ''}`}>{item.title}</div>
-      <div className={`${styles.mobileCardDesc} ${item.isApplied ? styles.dimmed : ''}`}>{item.description}</div>
-      <div className={`${styles.mobileSpecificReason} ${item.isApplied ? styles.dimmed : ''}`}>{buildConcreteReason(item)}</div>
+      <div className={`${styles.mobileCardTitle} ${item.status ? styles.dimmed : ''}`}>{item.title}</div>
+      <div className={`${styles.mobileCardDesc} ${item.status ? styles.dimmed : ''}`}>{item.description}</div>
+      <div className={`${styles.mobileSpecificReason} ${item.status ? styles.dimmed : ''}`}>{buildConcreteReason(item)}</div>
       <RecommendationPreview item={item} compact />
 
       {/* Impact strip — 2×2 grid */}
-      <div className={`${styles.mobileImpact} ${item.isApplied ? styles.dimmed : ''}`}>
+      <div className={`${styles.mobileImpact} ${item.status ? styles.dimmed : ''}`}>
         <div className={styles.mobileImpactCell}>
           <div className={styles.mobileImpactArrow}>
             <span>{item.impact.weekLoadBefore}%</span>
@@ -373,7 +374,7 @@ function MobileRecCard({
       </div>
 
       {/* Apply / Applied */}
-      {item.isApplied ? (
+      {item.status ? (
         <div className={styles.mobileAppliedActions}>
           <div className={styles.mobileAppliedPill}>
             <IconCheck size={14} />
@@ -481,7 +482,7 @@ export default function RecommendationsPage() {
         setError(null);
         refreshBadge();
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Не удалось загрузить рекомендации.'))
+      .catch((err) => setError(getReadableApiError(err, 'Не удалось загрузить рекомендации.')))
       .finally(() => setLoading(false));
   }, [authorized, useCase, refreshBadge]);
 
@@ -505,7 +506,7 @@ export default function RecommendationsPage() {
       setTimeout(() => setGenState('default'), 2500);
     } catch (err) {
       setGenState('default');
-      setError(err instanceof Error ? err.message : 'Не удалось сформировать рекомендации.');
+      setError(getReadableApiError(err, 'Не удалось сформировать рекомендации.'));
     } finally {
       setGenerating(false);
     }
@@ -518,7 +519,7 @@ export default function RecommendationsPage() {
       const response = await useCase.apply(id);
       setItems((current) => {
         const updated = current.map((item) => (item.id === id ? response.recommendation : item));
-        const hasUnapplied = updated.some((item) => !item.isApplied);
+        const hasUnapplied = updated.some((item) => !item.status);
         if (hasUnapplied) setStale(true);
         return updated;
       });
@@ -538,7 +539,7 @@ export default function RecommendationsPage() {
       setBanner({ text: `Рекомендация применена: изменений ${response.appliedMutations}`, type: 'success' });
       refreshBadge();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось применить рекомендацию.');
+      setError(getReadableApiError(err, 'Не удалось применить рекомендацию.'));
     } finally {
       setApplyingId(null);
     }
@@ -561,7 +562,7 @@ export default function RecommendationsPage() {
       setBanner({ text: `Версия расписания восстановлена: записей ${result.restoredEntries}. Рекомендации нужно пересчитать.`, type: 'success' });
       refreshBadge();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось восстановить версию расписания.');
+      setError(getReadableApiError(err, 'Не удалось восстановить версию расписания.'));
     } finally {
       setRestoringId(null);
     }
@@ -770,7 +771,7 @@ function RecCard({
 
   return (
     <div
-      className={`${styles.card} ${item.isApplied ? styles.cardApplied : ''}`}
+      className={`${styles.card} ${item.status ? styles.cardApplied : ''}`}
       style={{ '--accent': tc.accent } as React.CSSProperties}
     >
       {/* Left accent bar */}
@@ -794,7 +795,7 @@ function RecCard({
           <span className={`${styles.statusBadge} ${styles[statusCfg.className]}`}>{statusCfg.label}</span>
         </div>
 
-        {item.isApplied ? (
+        {item.status ? (
           <div className={styles.appliedActions}>
             <div className={styles.appliedPill}>
               <IconCheck size={13} />
@@ -820,13 +821,13 @@ function RecCard({
       </div>
 
       {/* Body */}
-      <div className={`${styles.cardTitle} ${item.isApplied ? styles.dimmed : ''}`}>
+      <div className={`${styles.cardTitle} ${item.status ? styles.dimmed : ''}`}>
         {item.title}
       </div>
-      <div className={`${styles.cardDesc} ${item.isApplied ? styles.dimmed : ''}`}>
+      <div className={`${styles.cardDesc} ${item.status ? styles.dimmed : ''}`}>
         {item.description}
       </div>
-      <div className={`${styles.cardReason} ${item.isApplied ? styles.dimmed : ''}`}>
+      <div className={`${styles.cardReason} ${item.status ? styles.dimmed : ''}`}>
         <IconInfo size={13} />
         <span><strong>Почему:</strong> {buildConcreteReason(item)}</span>
       </div>
@@ -834,7 +835,7 @@ function RecCard({
       <RecommendationPreview item={item} />
 
       {/* Impact strip */}
-      <div className={`${styles.impactStrip} ${item.isApplied ? styles.dimmed : ''}`}>
+      <div className={`${styles.impactStrip} ${item.status ? styles.dimmed : ''}`}>
         <div className={styles.impactStripLabel}>Прогноз эффекта</div>
         <div className={styles.impactCells}>
           {metrics.map((m, i) => (
@@ -856,7 +857,7 @@ function RecCard({
 
       {/* Affected tasks */}
       {item.affectedTasks.length > 0 && (
-        <div className={`${styles.affected} ${item.isApplied ? styles.dimmed : ''}`}>
+        <div className={`${styles.affected} ${item.status ? styles.dimmed : ''}`}>
           <div className={styles.affectedHeader}>
             <div className={styles.affectedTitle}>Затронутые задачи</div>
             <span className={styles.affectedCount}>{item.affectedTasks.length}</span>

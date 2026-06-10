@@ -35,22 +35,13 @@ export class UsersController {
     const userId = req.user?.userId;
     if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
 
-    const preferredDayStart = body.preferredDayStart
-      ? parseTimeToUtcDate(body.preferredDayStart)
-      : body.preferredDayStart === undefined
-        ? undefined
-        : null;
-    const preferredDayEnd = body.preferredDayEnd
-      ? parseTimeToUtcDate(body.preferredDayEnd)
-      : body.preferredDayEnd === undefined
-        ? undefined
-        : null;
+    const preferredDayStart = body.preferredDayStart ? parseTimeToUtcDate(body.preferredDayStart) : undefined;
+    const preferredDayEnd = body.preferredDayEnd ? parseTimeToUtcDate(body.preferredDayEnd) : undefined;
 
     const updated = await this.users.updateMe(userId, {
       name: body.name,
       timezone: body.timezone,
       notificationsEnabled: body.notificationsEnabled,
-      notificationHoursBefore: body.notificationHoursBefore,
       preferredDayStart,
       preferredDayEnd,
     });
@@ -60,7 +51,6 @@ export class UsersController {
       name: updated.name,
       timezone: updated.timezone,
       notificationsEnabled: updated.notificationsEnabled,
-      notificationHoursBefore: updated.notificationHoursBefore,
       preferredDayStart: toUserResponse(updated).preferredDayStart,
       preferredDayEnd: toUserResponse(updated).preferredDayEnd,
       updatedAt: updated.updatedAt.toISOString(),

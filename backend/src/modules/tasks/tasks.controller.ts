@@ -29,7 +29,7 @@ export class TasksController {
     const task = await this.tasks.create(userId, {
       ...body,
       deadline: body.deadline ? new Date(body.deadline) : undefined,
-      preferredStart: body.preferredStart ? new Date(body.preferredStart) : undefined,
+      actualStart: body.actualStart ? new Date(body.actualStart) : undefined,
     });
     return toTaskResponse(task as any);
   }
@@ -105,8 +105,8 @@ export class TasksController {
 
     const data: any = { ...body };
     if (body.deadline !== undefined) data.deadline = body.deadline === null ? null : new Date(body.deadline);
-    if (body.preferredStart !== undefined) {
-      data.preferredStart = body.preferredStart === null ? null : new Date(body.preferredStart);
+    if (body.actualStart !== undefined) {
+      data.actualStart = body.actualStart === null ? null : new Date(body.actualStart);
     }
 
     const res = await this.tasks.update(userId, id, data as any);

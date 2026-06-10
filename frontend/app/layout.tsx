@@ -14,9 +14,44 @@ const montserrat = localFont({
   variable: '--font-montserrat',
 });
 
+const BASE_URL = 'https://lineup-app.ru';
+
 export const metadata: Metadata = {
-  title: 'LineUP',
-  description: 'Планирование задач, расписания и анализ недельной загрузки',
+  metadataBase: new URL(BASE_URL),
+  title: {
+    default: 'LineUP — умный планировщик задач',
+    template: '%s | LineUP',
+  },
+  description:
+    'LineUP помогает планировать задачи, строить недельное расписание и анализировать продуктивность. Автоматическое планирование на основе дедлайнов и приоритетов.',
+  keywords: ['планировщик задач', 'расписание', 'продуктивность', 'таск-менеджер', 'тайм-менеджмент'],
+  authors: [{ name: 'LineUP' }],
+  creator: 'LineUP',
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: { index: true, follow: true },
+  },
+  openGraph: {
+    type: 'website',
+    locale: 'ru_RU',
+    url: BASE_URL,
+    siteName: 'LineUP',
+    title: 'LineUP — умный планировщик задач',
+    description: 'Планируй задачи, строй расписание и анализируй продуктивность с LineUP.',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'LineUP — умный планировщик задач',
+    description: 'Планируй задачи, строй расписание и анализируй продуктивность с LineUP.',
+  },
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: [{ url: '/icons/icon-192.png', sizes: '192x192' }],
+  },
 };
 
 export const viewport: Viewport = {

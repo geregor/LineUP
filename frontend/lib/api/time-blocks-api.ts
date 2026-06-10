@@ -22,6 +22,7 @@ export class TimeBlocksApi {
     repeatRule?: string | null;
     isFixed: boolean;
     isActive: boolean;
+    availabilityMode?: 'visual_only' | 'blocks_time' | 'allows_tasks';
   }) {
     return this.client.post<TimeBlock>('/time-blocks', input);
   }
@@ -38,6 +39,7 @@ export class TimeBlocksApi {
       repeatRule: string | null;
       isFixed: boolean;
       isActive: boolean;
+      availabilityMode: 'visual_only' | 'blocks_time' | 'allows_tasks';
     }>,
   ) {
     return this.client.patch<{

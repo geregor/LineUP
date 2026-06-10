@@ -21,18 +21,6 @@ function urlBase64ToUint8Array(base64: string): Uint8Array {
   return arr;
 }
 
-function formatEodDate(dateStr: string): string {
-  const today = new Date();
-  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  const yKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
-  if (dateStr === todayKey) return 'сегодня';
-  if (dateStr === yKey) return 'вчера';
-  const [y, m, d] = dateStr.split('-');
-  return `${d}.${m}.${y}`;
-}
-
 function toTimeInput(apiTime: string | null | undefined): string {
   if (!apiTime) return '';
   return apiTime.slice(0, 5);
@@ -111,14 +99,12 @@ export default function ProfilePage() {
 
   // Notifications state
   const [notifEnabled, setNotifEnabled] = useState(true);
-  const [notifHours, setNotifHours] = useState(24);
   const [savedNotifEnabled, setSavedNotifEnabled] = useState(true);
-  const [savedNotifHours, setSavedNotifHours] = useState(24);
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifTestLoading, setNotifTestLoading] = useState(false);
   const [notifMessage, setNotifMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  const notifDirty = notifEnabled !== savedNotifEnabled || notifHours !== savedNotifHours;
+  const notifDirty = notifEnabled !== savedNotifEnabled;
 
   // Push notifications state
   const [pushPermission, setPushPermission] = useState<NotificationPermission>('default');
@@ -150,12 +136,9 @@ export default function ProfilePage() {
         setDayEnd(end);
         setSavedDayStart(start);
         setSavedDayEnd(end);
-        const hours = me.value.notificationHoursBefore ?? 24;
         const enabled = me.value.notificationsEnabled ?? true;
         setNotifEnabled(enabled);
-        setNotifHours(hours);
         setSavedNotifEnabled(enabled);
-        setSavedNotifHours(hours);
       }
       if (status.status === 'fulfilled') setCalendarStatus(status.value);
     });
@@ -313,11 +296,9 @@ export default function ProfilePage() {
     try {
       const updated = await usersApi.update({
         notificationsEnabled: notifEnabled,
-        notificationHoursBefore: notifHours,
       });
       setUser(updated);
       setSavedNotifEnabled(notifEnabled);
-      setSavedNotifHours(notifHours);
       setNotifMessage({ text: 'Настройки уведомлений сохранены.', type: 'success' });
       showSaved();
     } catch (error) {
@@ -367,7 +348,7 @@ export default function ProfilePage() {
       setPushSubscribed(true);
       setPushMessage({ text: 'Push-уведомления включены.', type: 'success' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = getReadableApiError(err, 'Не удалось подписаться на push-уведомления.');
       console.error('[Push] subscribe error:', err);
       setPushMessage({ text: `Не удалось подписаться: ${msg}`, type: 'error' });
     } finally {
@@ -724,7 +705,7 @@ export default function ProfilePage() {
               </span>
             </div>
             <p className={styles.hint}>
-              LineUP отправит письмо на вашу почту за указанное время до дедлайна задачи.
+              LineUP отправит письмо на вашу почту за 24 часа до дедлайна задачи.
             </p>
             <div className={styles.notifRow}>
               <label className={styles.notifToggle}>
@@ -736,26 +717,6 @@ export default function ProfilePage() {
                 />
                 <span className={styles.notifToggleLabel}>Включить email-уведомления</span>
               </label>
-              {notifEnabled && (
-                <div className={styles.workHoursField}>
-                  <label className={styles.workHoursLabel} htmlFor="profile-notif-hours">За сколько часов</label>
-                  <select
-                    id="profile-notif-hours"
-                    className={styles.notifSelect}
-                    value={notifHours}
-                    onChange={(e) => setNotifHours(Number(e.target.value))}
-                  >
-                    <option value={1}>за 1 час</option>
-                    <option value={2}>за 2 часа</option>
-                    <option value={4}>за 4 часа</option>
-                    <option value={8}>за 8 часов</option>
-                    <option value={24}>за 24 часа</option>
-                    <option value={48}>за 2 дня</option>
-                    <option value={72}>за 3 дня</option>
-                    <option value={168}>за неделю</option>
-                  </select>
-                </div>
-              )}
               <div className={styles.notifActions}>
                 <button
                   type="button"
@@ -813,15 +774,6 @@ export default function ProfilePage() {
                   {pushMessage.text}
                 </div>
               )}
-            </div>
-          )}
-
-          {user?.lastEodRescheduleDate && (
-            <div className={styles.eodRow}>
-              <span className={styles.hint}>
-                Последний автоматический пересчёт расписания:{' '}
-                <strong>{formatEodDate(user.lastEodRescheduleDate)}</strong>
-              </span>
             </div>
           )}
 

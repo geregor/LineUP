@@ -94,6 +94,7 @@ export function OnboardingWizard({ onComplete }: Props) {
           repeatRule: 'FREQ=DAILY',
           isFixed: true,
           isActive: true,
+          availabilityMode: 'blocks_time',
         });
       }
       advance();
