@@ -444,11 +444,17 @@ export class NotificationsService {
       </div>
     `;
 
-    if (this.resend) {
+    if (!this.resend) {
+      this.logger.warn(`[DEV] Verification email not sent (no RESEND_API_KEY). Would send to ${to}: ${verifyUrl}`);
+      return;
+    }
+
+    try {
       await this.resend.emails.send({ from: this.fromEmail, to, subject, html });
       this.logger.log(`Verification email sent to ${to}`);
-    } else {
-      this.logger.warn(`[DEV] Verification email not sent (no RESEND_API_KEY). Would send to ${to}: ${verifyUrl}`);
+    } catch (error) {
+      if (this.config.get<string>('NODE_ENV') === 'production') throw error;
+      this.logger.warn(`[DEV] Verification email failed. Use verification URL for ${to}: ${verifyUrl}`);
     }
   }
 }

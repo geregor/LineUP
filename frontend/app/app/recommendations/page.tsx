@@ -864,7 +864,7 @@ function RecCard({
           </div>
           <div className={styles.affectedScroll}>
             {item.affectedTasks.map((task) => {
-              const dotColor = task.priority === 1 ? 'var(--error)' : task.priority === 2 ? 'var(--warning)' : 'var(--text-muted)';
+              const dotColor = task.priority === 3 ? 'var(--error)' : task.priority === 2 ? 'var(--warning)' : 'var(--text-muted)';
               return (
                 <div key={`${item.id}-${task.taskId}`} className={styles.taskChip}>
                   <div className={styles.taskChipHead}>

@@ -47,7 +47,7 @@ const ENTRY_COLORS: Record<string, { bg: string; accent: string; light?: boolean
   break:      { bg: '#E5E7EB', accent: '#D1D5DB', light: true },
 };
 
-const PRIORITY_COLORS: Record<number, string> = { 1: '#E53E3E', 2: '#D97706', 3: '#38A169' };
+const PRIORITY_COLORS: Record<number, string> = { 3: '#E53E3E', 2: '#D97706', 1: '#718096' };
 const DAY_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const START_H = 6;
 const END_H = 22;
@@ -103,16 +103,31 @@ function CalendarBlock({ entry, top, height }: { entry: ScheduleEntry; top: numb
   );
 }
 
-function TaskCard({ task }: { task: Task }) {
+function TaskCard({ task, scheduleEntry }: { task: Task; scheduleEntry?: ScheduleEntry }) {
   const prioColor = PRIORITY_COLORS[task.priority] ?? '#A3A3A3';
-  const statusLabel = task.status === 'done' ? 'Выполнено' : task.status === 'in_progress' ? 'В работе' : 'Ожидает';
-  const statusColor = task.status === 'done' ? '#38A169' : task.status === 'in_progress' ? '#5B6CF9' : '#D97706';
+  const statusLabel = task.status === 'done'
+    ? 'Выполнено'
+    : task.status === 'in_progress'
+      ? 'В работе'
+      : task.status === 'scheduled'
+        ? 'Запланирована'
+        : 'Ожидает';
+  const statusColor = task.status === 'done'
+    ? '#38A169'
+    : task.status === 'in_progress' || task.status === 'scheduled'
+      ? '#5B6CF9'
+      : '#D97706';
   const deadline = task.deadline ? new Date(task.deadline).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : null;
+  const scheduledAt = scheduleEntry
+    ? `${new Date(scheduleEntry.startTime).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })} · ${fmtTime(scheduleEntry.startTime)}`
+    : null;
   return (
     <div className={styles.taskCard}>
       <div className={styles.taskCardTop}>
         <div className={styles.taskDot} style={{ background: prioColor }}/>
-        {deadline && <span className={styles.taskDeadline}>до {deadline}</span>}
+        <span className={styles.taskDeadline}>
+          {scheduledAt ? `в расписании ${scheduledAt}` : deadline ? `до ${deadline}` : 'без даты'}
+        </span>
       </div>
       <div className={styles.taskTitle}>{task.title}</div>
       <div className={styles.taskMeta}>
@@ -527,7 +542,9 @@ export default function DashboardPage() {
   async function handleRebuild() {
     setRebuilding(true); setRebuildMsg(null);
     try {
-      const res = await useCase.rebuild(from, to, 'compress', 30);
+      const rebuildFrom = new Date();
+      rebuildFrom.setSeconds(0, 0);
+      const res = await useCase.rebuild(rebuildFrom.toISOString(), to, 'compress', 30);
       setRebuildMsg(`Готово: ${res.updatedEntries} записей, пропущено ${res.skippedTasks}`);
       await refreshDashboard();
     } catch { setRebuildMsg('Ошибка перестроения'); }
@@ -654,6 +671,14 @@ export default function DashboardPage() {
   const unplacedTotal = unplacedAll.length;
   const unplaced = unplacedAll.slice(0, 5);
   const taskById = new Map(tasks.map((task) => [task.id, task]));
+  const nextTaskEntryByTaskId = new Map<string, ScheduleEntry>();
+  for (const entry of entries
+    .filter((entry) => entry.entryType === 'task' && entry.taskId && new Date(entry.endTime) >= now)
+    .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime())) {
+    if (entry.taskId && !nextTaskEntryByTaskId.has(entry.taskId)) {
+      nextTaskEntryByTaskId.set(entry.taskId, entry);
+    }
+  }
   const nowState = currentOrNextEntry(entries, now);
   const nowTask = nowState?.entry.taskId ? taskById.get(nowState.entry.taskId) : null;
   const todayAnalytics = analytics?.days[todayIdx] ?? null;
@@ -914,7 +939,7 @@ export default function DashboardPage() {
             <Link className={styles.upcomingSeeAll} href="/app/planner">Смотреть все →</Link>
           </div>
           <div className={styles.upcomingRow}>
-            {upcoming.map((t) => <TaskCard key={t.id} task={t}/>)}
+            {upcoming.map((t) => <TaskCard key={t.id} task={t} scheduleEntry={nextTaskEntryByTaskId.get(t.id)}/>)}
           </div>
         </div>
       )}

@@ -18,6 +18,7 @@ import CreateTaskModal from '@/components/tasks/CreateTaskModal';
 import { BLOCK_COLOR_PRESETS, normalizeHexColor, toRepeatRule, fromRepeatRule } from '@/lib/time-block-utils';
 import { getReadableApiError } from '@/lib/api-error';
 import { useTheme } from '@/contexts/theme-context';
+import { getStatusAfterDoneToggle } from '@/lib/task-status';
 import styles from './page.module.scss';
 
 type PlannerItemKind = 'task' | 'timeBlock' | 'googleEvent';
@@ -730,7 +731,9 @@ function MobilePlannerView({
             {selectedTask && (
               <div className={styles.mobilePlannerSheetActions}>
                 <button type="button" onClick={() => { onEditTask(selectedTask.id); setSelectedEventId(null); }}>Изменить</button>
-                <button type="button" onClick={() => { onMarkTaskDone(selectedTask.id); setSelectedEventId(null); }}>Выполнено</button>
+                <button type="button" onClick={() => { onMarkTaskDone(selectedTask.id); setSelectedEventId(null); }}>
+                  {selectedTask.status === 'done' ? 'Вернуть в работу' : 'Выполнено'}
+                </button>
                 <button
                   type="button"
                   className={styles.mobilePlannerSheetDanger}
@@ -1052,13 +1055,22 @@ export default function PlannerPage() {
   async function markTaskDone(taskId: string) {
     try {
       setSyncing(true);
-      await tasksUseCase.markDone(taskId);
+      const task = tasks.find((item) => item.id === taskId);
+      await tasksUseCase.update(taskId, {
+        status: task ? getStatusAfterDoneToggle(task) : 'done',
+      });
       await reload();
     } catch (err) {
-      setPlanMessage(getReadableApiError(err, 'Не удалось отметить задачу выполненной.'));
+      setPlanMessage(getReadableApiError(err, 'Не удалось изменить статус задачи.'));
     } finally {
       setSyncing(false);
     }
+  }
+
+  function taskDoneActionLabel(taskId: string) {
+    return tasks.find((item) => item.id === taskId)?.status === 'done'
+      ? 'Вернуть в работу'
+      : 'Выполнено';
   }
 
   async function deleteTask(taskId: string) {
@@ -2059,7 +2071,7 @@ export default function PlannerPage() {
                                     <line x1="2" y1="7" x2="12" y2="7" stroke="currentColor" strokeWidth="1.2"/>
                                   </svg>
                                 </button>
-                                <button type="button" onClick={() => void markTaskDone(event.sourceId)}>Выполнено</button>
+                                <button type="button" onClick={() => void markTaskDone(event.sourceId)}>{taskDoneActionLabel(event.sourceId)}</button>
                                 <button type="button" onClick={() => void beginEditTask(event.sourceId)}>Изменить</button>
                               </div>
                             )}
@@ -2123,7 +2135,7 @@ export default function PlannerPage() {
                                 {item.kind === 'task' && (
                                   <>
                                     <button type="button" onClick={(e) => { e.stopPropagation(); void beginEditTask(item.sourceId); }}>Изменить</button>
-                                    <button type="button" onClick={(e) => { e.stopPropagation(); void markTaskDone(item.sourceId); }}>Выполнено</button>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); void markTaskDone(item.sourceId); }}>{taskDoneActionLabel(item.sourceId)}</button>
                                     <button type="button" className={styles.danger} onClick={(e) => { e.stopPropagation(); void deleteTask(item.sourceId); }}>Удалить</button>
                                   </>
                                 )}
@@ -2191,7 +2203,7 @@ export default function PlannerPage() {
                             {item.kind === 'task' && (
                               <>
                                 <button type="button" style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 11, fontFamily: 'inherit' }} onClick={(e) => { e.stopPropagation(); void beginEditTask(item.sourceId); }}>Изменить</button>
-                                <button type="button" style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 11, fontFamily: 'inherit', color: 'var(--success)' }} onClick={(e) => { e.stopPropagation(); void markTaskDone(item.sourceId); }}>Выполнено</button>
+                                <button type="button" style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 11, fontFamily: 'inherit', color: 'var(--success)' }} onClick={(e) => { e.stopPropagation(); void markTaskDone(item.sourceId); }}>{taskDoneActionLabel(item.sourceId)}</button>
                               </>
                             )}
                           </div>
@@ -2279,7 +2291,9 @@ export default function PlannerPage() {
                   )}
                   <div className={styles.inspectorActions}>
                     <button type="button" className={styles.inspectorBtnPrimary} onClick={() => void beginEditTask(inspectedTask.id)}>Изменить</button>
-                    <button type="button" className={styles.inspectorBtnSuccess} onClick={() => void markTaskDone(inspectedTask.id)}>Выполнено</button>
+                    <button type="button" className={styles.inspectorBtnSuccess} onClick={() => void markTaskDone(inspectedTask.id)}>
+                      {inspectedTask.status === 'done' ? 'Вернуть в работу' : 'Выполнено'}
+                    </button>
                     <button type="button" className={styles.inspectorBtnDanger} onClick={() => { void deleteTask(inspectedTask.id); setSelectedItem(null); }}>Удалить</button>
                   </div>
                 </div>

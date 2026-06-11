@@ -22,6 +22,7 @@ export type AuthResponse = {
 
 export type VerificationEmailSentResponse = {
   message: string;
+  devVerifyUrl?: string;
 };
 
 export type SuccessResponse = {

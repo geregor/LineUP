@@ -12,6 +12,7 @@ export class TimeBlocksService {
   ) {}
 
   async create(userId: string, input: { title: string; description?: string; color?: string | null; type: any; startTime: Date; endTime: Date; repeatRule?: string; isFixed?: boolean; isActive?: boolean; availabilityMode?: TimeBlockAvailabilityMode }) {
+    this.assertValidInterval(input.startTime, input.endTime);
     const mode = input.availabilityMode ?? TimeBlockAvailabilityMode.visual_only;
     if (mode === TimeBlockAvailabilityMode.allows_tasks) {
       await this.assertAllowsTasksOutsideWorkHours(userId, input.startTime, input.endTime);
@@ -62,13 +63,15 @@ export class TimeBlocksService {
 
   async update(userId: string, id: string, data: any) {
     const existing = await this.getById(userId, id);
+    const effectiveStart = data.startTime ? new Date(data.startTime) : existing.startTime;
+    const effectiveEnd = data.endTime ? new Date(data.endTime) : existing.endTime;
+    this.assertValidInterval(effectiveStart, effectiveEnd);
+
     const incomingMode: TimeBlockAvailabilityMode | undefined = data.availabilityMode;
     if (incomingMode === TimeBlockAvailabilityMode.allows_tasks || data.startTime || data.endTime) {
       const effectiveMode = incomingMode ?? existing.availabilityMode;
       if (effectiveMode === TimeBlockAvailabilityMode.allows_tasks) {
-        const start = data.startTime ? new Date(data.startTime) : existing.startTime;
-        const end = data.endTime ? new Date(data.endTime) : existing.endTime;
-        await this.assertAllowsTasksOutsideWorkHours(userId, start, end);
+        await this.assertAllowsTasksOutsideWorkHours(userId, effectiveStart, effectiveEnd);
       }
     }
 
@@ -121,6 +124,23 @@ export class TimeBlocksService {
         'VALIDATION_ERROR',
         `Блок "Разрешить задачи" (${fmt(blockStart)}–${fmt(blockEnd)}) пересекается с рабочим временем (${fmt(workStart)}–${fmt(workEnd)}). Задачи и так доступны в рабочее время — используйте этот режим только за его пределами.`,
       );
+    }
+  }
+
+  private assertValidInterval(startTime: Date, endTime: Date) {
+    if (Number.isNaN(startTime.getTime()) || Number.isNaN(endTime.getTime())) {
+      throw new ApiError('VALIDATION_ERROR', 'Некорректное время временного блока');
+    }
+    if (endTime <= startTime) {
+      throw new ApiError('VALIDATION_ERROR', 'Конец временного блока должен быть позже начала');
+    }
+
+    const durationMin = Math.round((endTime.getTime() - startTime.getTime()) / 60000);
+    if (durationMin < 15) {
+      throw new ApiError('VALIDATION_ERROR', 'Временной блок должен быть не меньше 15 минут');
+    }
+    if (durationMin > 24 * 60) {
+      throw new ApiError('VALIDATION_ERROR', 'Временной блок не должен быть длиннее 24 часов');
     }
   }
 

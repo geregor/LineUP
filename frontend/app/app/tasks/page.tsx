@@ -12,6 +12,7 @@ import { TagBadge } from '@/components/ui/TagBadge';
 import CreateTaskModal from '@/components/tasks/CreateTaskModal';
 import TaskDetailPanel from '@/components/tasks/TaskDetailPanel';
 import { getReadableApiError } from '@/lib/api-error';
+import { getStatusAfterDoneToggle, isTaskOverdue } from '@/lib/task-status';
 import styles from './page.module.scss';
 
 /* ─── helpers ─────────────────────────────────────────────────── */
@@ -47,9 +48,7 @@ function fmtDuration(min: number) {
 }
 
 function isOverdue(task: Task) {
-  if (!task.deadline) return false;
-  if (task.status === 'done' || task.status === 'cancelled') return false;
-  return new Date(task.deadline) < new Date();
+  return isTaskOverdue(task);
 }
 
 
@@ -457,12 +456,12 @@ export default function TasksPage() {
   async function markDone(id: string) {
     const task = tasks.find((t) => t.id === id);
     if (!task) return;
-    const newStatus = task.status === 'done' ? 'pending' : 'done';
-    setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status: newStatus } : t));
+    const newStatus = getStatusAfterDoneToggle(task);
+    setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status: newStatus, completedAt: newStatus === 'done' ? new Date().toISOString() : null } : t));
     try {
       await useCase.update(id, { status: newStatus });
     } catch {
-      setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status: task.status } : t));
+      setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status: task.status, completedAt: task.completedAt } : t));
     }
   }
 

@@ -26,7 +26,7 @@ export class AuthService {
     password: string;
     name: string;
     timezone?: string;
-  }): Promise<{ message: string }> {
+  }): Promise<{ message: string; devVerifyUrl?: string }> {
     const existing = await this.users.findByEmail(input.email);
     if (existing) throw new ApiError('CONFLICT', 'Email already in use');
 
@@ -38,8 +38,12 @@ export class AuthService {
       timezone: input.timezone,
     });
 
-    await this.issueVerificationEmail(user);
-    return { message: 'Verification email sent' };
+    const verifyUrl = await this.issueVerificationEmail(user);
+    const exposeDevLink = this.config.get<string>('DEV_EXPOSE_AUTH_LINKS') === 'true';
+    return {
+      message: 'Verification email sent',
+      ...(exposeDevLink ? { devVerifyUrl: verifyUrl } : {}),
+    };
   }
 
   async login(input: {
@@ -250,7 +254,7 @@ export class AuthService {
     return crypto.createHash('sha256').update(token).digest('hex');
   }
 
-  private async issueVerificationEmail(user: User): Promise<void> {
+  private async issueVerificationEmail(user: User): Promise<string> {
     const rawToken = crypto.randomBytes(32).toString('hex');
     await this.prisma.user.update({
       where: { id: user.id },
@@ -268,6 +272,7 @@ export class AuthService {
       userName: user.name,
       verifyUrl,
     });
+    return verifyUrl;
   }
 
   private parseExpiresIn(expiresIn: string): Date {

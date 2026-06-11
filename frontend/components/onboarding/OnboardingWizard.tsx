@@ -7,18 +7,50 @@ import { getReadableApiError } from '@/lib/api-error';
 import styles from './OnboardingWizard.module.scss';
 
 const TOTAL_STEPS = 4;
+const MIN_BLOCK_MINUTES = 15;
 
-function todayAt(hour: number, minute = 0): string {
-  const d = new Date();
-  d.setHours(hour, minute, 0, 0);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+function minutesFromTime(value: string): number | null {
+  const match = value.match(/^(\d{2}):(\d{2})$/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
 }
 
-function tomorrowAt(hour: number, minute = 0): string {
+function localDateWithTime(time: string, addDays = 0): Date {
+  const [hours, minutes] = time.split(':').map(Number);
   const d = new Date();
-  d.setDate(d.getDate() + 1);
-  d.setHours(hour, minute, 0, 0);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  d.setDate(d.getDate() + addDays);
+  d.setHours(hours, minutes, 0, 0);
+  return d;
+}
+
+function buildDailySleepInterval(
+  start: string,
+  end: string,
+): { startTime: string; endTime: string } | { error: string } {
+  const startMin = minutesFromTime(start);
+  const endMin = minutesFromTime(end);
+  if (startMin === null || endMin === null) {
+    return { error: 'Укажите корректное время сна.' };
+  }
+  if (startMin === endMin) {
+    return { error: 'Начало и конец сна не должны совпадать.' };
+  }
+
+  const duration = endMin > startMin
+    ? endMin - startMin
+    : 24 * 60 - startMin + endMin;
+
+  if (duration < MIN_BLOCK_MINUTES) {
+    return { error: `Интервал сна должен быть не меньше ${MIN_BLOCK_MINUTES} минут.` };
+  }
+
+  return {
+    startTime: localDateWithTime(start).toISOString(),
+    endTime: localDateWithTime(end, endMin <= startMin ? 1 : 0).toISOString(),
+  };
 }
 
 type Props = { onComplete: () => void };
@@ -41,8 +73,8 @@ export function OnboardingWizard({ onComplete }: Props) {
   const [priority, setPriority] = useState(2);
 
   // Step 3
-  const [sleepStart, setSleepStart] = useState(todayAt(23, 0));
-  const [sleepEnd, setSleepEnd] = useState(tomorrowAt(7, 0));
+  const [sleepStart, setSleepStart] = useState('23:00');
+  const [sleepEnd, setSleepEnd] = useState('07:00');
 
   function advance() {
     setError('');
@@ -51,6 +83,20 @@ export function OnboardingWizard({ onComplete }: Props) {
 
   async function handleStep1(e: FormEvent) {
     e.preventDefault();
+    const startMin = minutesFromTime(dayStart);
+    const endMin = minutesFromTime(dayEnd);
+    if (startMin === null || endMin === null) {
+      setError('Укажите корректное рабочее время.');
+      return;
+    }
+    if (endMin <= startMin) {
+      setError('Конец рабочего дня должен быть позже начала.');
+      return;
+    }
+    if (endMin - startMin < MIN_BLOCK_MINUTES) {
+      setError(`Рабочий интервал должен быть не меньше ${MIN_BLOCK_MINUTES} минут.`);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -80,6 +126,11 @@ export function OnboardingWizard({ onComplete }: Props) {
 
   async function handleStep3(e: FormEvent) {
     e.preventDefault();
+    const sleepInterval = buildDailySleepInterval(sleepStart, sleepEnd);
+    if ('error' in sleepInterval) {
+      setError(sleepInterval.error);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -89,8 +140,8 @@ export function OnboardingWizard({ onComplete }: Props) {
         await timeBlocksApi.create({
           title: 'Сон',
           type: 'sleep',
-          startTime: new Date(sleepStart).toISOString(),
-          endTime: new Date(sleepEnd).toISOString(),
+          startTime: sleepInterval.startTime,
+          endTime: sleepInterval.endTime,
           repeatRule: 'FREQ=DAILY',
           isFixed: true,
           isActive: true,
@@ -233,13 +284,13 @@ export function OnboardingWizard({ onComplete }: Props) {
         {step === 3 && (
           <form onSubmit={handleStep3}>
             <p className={styles.stepTitle}>Когда вы спите?</p>
-            <p className={styles.stepSub}>Планировщик не будет ставить задачи на это время.</p>
+            <p className={styles.stepSub}>Укажите ежедневный интервал сна. Если конец меньше начала, система поймёт, что сон проходит через полночь.</p>
             <div className={styles.formRow}>
               <div className={styles.formGroup}>
                 <label className={styles.formLabel} htmlFor="ob-sleep-start">Начало сна</label>
                 <input
                   id="ob-sleep-start"
-                  type="datetime-local"
+                  type="time"
                   className={styles.formInput}
                   value={sleepStart}
                   onChange={(e) => setSleepStart(e.target.value)}
@@ -250,7 +301,7 @@ export function OnboardingWizard({ onComplete }: Props) {
                 <label className={styles.formLabel} htmlFor="ob-sleep-end">Конец сна</label>
                 <input
                   id="ob-sleep-end"
-                  type="datetime-local"
+                  type="time"
                   className={styles.formInput}
                   value={sleepEnd}
                   onChange={(e) => setSleepEnd(e.target.value)}

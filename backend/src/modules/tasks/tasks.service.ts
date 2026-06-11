@@ -206,11 +206,18 @@ export class TasksService {
       await this.assertExactTaskSlotAvailable(userId, id, nextPreferredStart, exactEnd);
     }
 
+    const normalizedStatus = shouldSyncExactEntry
+      ? TaskStatus.scheduled
+      : input.actualStart === null
+        ? TaskStatus.pending
+        : input.status;
     const { tagIds, ...taskData } = input;
     const normalizedTaskData: Prisma.TaskUpdateManyMutationInput = {
       ...taskData,
       ...(shouldSyncExactEntry ? { status: TaskStatus.scheduled, scheduledMinutes: nextDurationMin } : {}),
       ...(input.actualStart === null ? { status: TaskStatus.pending, scheduledMinutes: 0 } : {}),
+      ...(normalizedStatus === TaskStatus.done ? { completedAt: new Date() } : {}),
+      ...(normalizedStatus !== undefined && normalizedStatus !== TaskStatus.done ? { completedAt: null } : {}),
     };
 
     const result = await this.prisma.task.updateMany({
@@ -476,7 +483,10 @@ export class TasksService {
   }
 
   async delete(userId: string, id: string) {
-    const res = await this.prisma.task.deleteMany({ where: { id, userId } });
+    const res = await this.prisma.$transaction(async (tx) => {
+      await tx.scheduleEntry.deleteMany({ where: { userId, taskId: id } });
+      return tx.task.deleteMany({ where: { id, userId } });
+    });
     if (res.count === 0) throw new ApiError('NOT_FOUND', 'Task not found');
     return { success: true as const };
   }

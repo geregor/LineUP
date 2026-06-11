@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { AuthLightTheme } from '@/components/auth/AuthLightTheme';
 
 export const metadata: Metadata = {
   title: 'Вход в аккаунт',
@@ -10,5 +11,5 @@ export const metadata: Metadata = {
 };
 
 export default function LoginLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return <AuthLightTheme>{children}</AuthLightTheme>;
 }

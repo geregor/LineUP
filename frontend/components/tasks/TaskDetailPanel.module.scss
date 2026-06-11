@@ -252,6 +252,14 @@
     justify-content: center;
     gap: 8px;
   }
+
+  .footerBtnDone,
+  .footerBtnUndoDone {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
 }
 
 /* ─── Header ──────────────────────────────────────────────── */
@@ -587,6 +595,26 @@
   background: var(--text);
   color: var(--surface);
   &:hover { opacity: 0.85; }
+}
+
+.footerBtnDone {
+  background: rgba(56, 161, 105, 0.12);
+  color: var(--success);
+  border: 1px solid rgba(56, 161, 105, 0.3);
+
+  &:hover:not(:disabled) {
+    background: rgba(56, 161, 105, 0.18);
+  }
+}
+
+.footerBtnUndoDone {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+
+  &:hover:not(:disabled) {
+    background: var(--border);
+  }
 }
 
 .footerBtnDelete {

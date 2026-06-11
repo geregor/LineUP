@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { TaskDetail, TaskSubtask } from '@/types/api';
 import { TasksUseCase } from '@/use-cases/tasks-use-case';
+import { getStatusAfterDoneToggle, isTaskOverdue } from '@/lib/task-status';
 import styles from './TaskDetailPanel.module.scss';
 
 interface Props {
@@ -50,9 +51,7 @@ function fmtDuration(min: number) {
 }
 
 function isOverdue(deadline: string | null, status: string) {
-  if (!deadline) return false;
-  if (status === 'done' || status === 'cancelled') return false;
-  return new Date(deadline) < new Date();
+  return isTaskOverdue({ deadline, status });
 }
 
 export default function TaskDetailPanel({ taskId, useCase, onClose, onEdit, onDelete, onTaskUpdated }: Props) {
@@ -61,6 +60,7 @@ export default function TaskDetailPanel({ taskId, useCase, onClose, onEdit, onDe
   const [subtaskTitle, setSubtaskTitle] = useState('');
   const [subtaskSaving, setSubtaskSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [taskStatusSaving, setTaskStatusSaving] = useState(false);
   const [removingDepId, setRemovingDepId] = useState<string | null>(null);
 
   async function fetchTask() {
@@ -143,6 +143,23 @@ export default function TaskDetailPanel({ taskId, useCase, onClose, onEdit, onDe
       });
     } finally {
       setRemovingDepId(null);
+    }
+  }
+
+  async function handleTaskDoneToggle() {
+    if (!task || taskStatusSaving) return;
+    const previous = task.status;
+    const newStatus = getStatusAfterDoneToggle(task);
+    setTaskStatusSaving(true);
+    setTask((prev) => prev ? { ...prev, status: newStatus, completedAt: newStatus === 'done' ? new Date().toISOString() : null } : prev);
+    try {
+      await useCase.update(task.id, { status: newStatus });
+      onTaskUpdated();
+    } catch (error) {
+      setTask((prev) => prev ? { ...prev, status: previous, completedAt: task.completedAt } : prev);
+      throw error;
+    } finally {
+      setTaskStatusSaving(false);
     }
   }
 
@@ -349,6 +366,19 @@ export default function TaskDetailPanel({ taskId, useCase, onClose, onEdit, onDe
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                 Изменить
+              </button>
+              <button
+                type="button"
+                className={`${styles.footerBtn} ${task.status === 'done' ? styles.footerBtnUndoDone : styles.footerBtnDone}`}
+                onClick={() => void handleTaskDoneToggle()}
+                disabled={taskStatusSaving || task.status === 'cancelled'}
+              >
+                {task.status === 'done' ? (
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>
+                ) : (
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                )}
+                {task.status === 'done' ? 'Вернуть в работу' : 'Выполнено'}
               </button>
               <button
                 type="button"

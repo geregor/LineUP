@@ -1,40 +1,42 @@
 import Link from 'next/link';
+import styles from './not-found.module.scss';
 
 export default function NotFound() {
   return (
-    <div style={{
-      minHeight: '100vh',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: 'var(--bg)',
-      color: 'var(--text)',
-      fontFamily: 'var(--font-montserrat), -apple-system, sans-serif',
-      gap: '16px',
-      textAlign: 'center',
-      padding: '24px',
-    }}>
-      <div style={{ fontSize: '72px', fontWeight: 700, color: 'var(--primary)', lineHeight: 1 }}>404</div>
-      <div style={{ fontSize: '20px', fontWeight: 600 }}>Страница не найдена</div>
-      <div style={{ fontSize: '14px', color: 'var(--text-sec)', maxWidth: '360px' }}>
-        Такой страницы не существует или она была перемещена.
-      </div>
-      <Link
-        href="/app/dashboard"
-        style={{
-          marginTop: '8px',
-          padding: '10px 24px',
-          background: 'var(--primary)',
-          color: '#fff',
-          borderRadius: 'var(--radius-sm)',
-          fontSize: '14px',
-          fontWeight: 600,
-          textDecoration: 'none',
-        }}
-      >
-        На главную
-      </Link>
-    </div>
+    <main className={styles.page}>
+      <section className={styles.card} aria-labelledby="not-found-title">
+        <div className={styles.brand}>
+          <img className={styles.logo} src="/brand/logo-l.svg" alt="" />
+          <span>LineUP</span>
+        </div>
+
+        <div className={styles.visual} aria-hidden="true">
+          <span className={styles.code}>404</span>
+          <div className={styles.timeline}>
+            <span />
+            <span />
+            <span />
+            <span />
+          </div>
+        </div>
+
+        <h1 id="not-found-title" className={styles.title}>
+          Страница не найдена
+        </h1>
+        <p className={styles.text}>
+          Ссылка могла устареть, страница была перемещена или адрес введен с ошибкой.
+          Вернитесь на главную страницу или войдите в аккаунт, чтобы продолжить работу с расписанием.
+        </p>
+
+        <div className={styles.actions}>
+          <Link className={styles.primaryLink} href="/">
+            На главную
+          </Link>
+          <Link className={styles.secondaryLink} href="/login">
+            Войти в аккаунт
+          </Link>
+        </div>
+      </section>
+    </main>
   );
 }

@@ -38,6 +38,17 @@ export class UsersController {
     const preferredDayStart = body.preferredDayStart ? parseTimeToUtcDate(body.preferredDayStart) : undefined;
     const preferredDayEnd = body.preferredDayEnd ? parseTimeToUtcDate(body.preferredDayEnd) : undefined;
 
+    if (preferredDayStart && preferredDayEnd) {
+      const startMin = preferredDayStart.getUTCHours() * 60 + preferredDayStart.getUTCMinutes();
+      const endMin = preferredDayEnd.getUTCHours() * 60 + preferredDayEnd.getUTCMinutes();
+      if (endMin <= startMin) {
+        throw new ApiError('VALIDATION_ERROR', 'Конец рабочего дня должен быть позже начала');
+      }
+      if (endMin - startMin < 15) {
+        throw new ApiError('VALIDATION_ERROR', 'Рабочий интервал должен быть не меньше 15 минут');
+      }
+    }
+
     const updated = await this.users.updateMe(userId, {
       name: body.name,
       timezone: body.timezone,
@@ -60,5 +71,11 @@ export class UsersController {
 
 function parseTimeToUtcDate(hms: string): Date {
   const [hh, mm, ss] = hms.split(':').map((x) => Number(x));
+  if (
+    !Number.isInteger(hh) || !Number.isInteger(mm) || !Number.isInteger(ss) ||
+    hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59
+  ) {
+    throw new ApiError('VALIDATION_ERROR', 'Некорректное значение времени');
+  }
   return new Date(Date.UTC(1970, 0, 1, hh, mm, ss));
 }

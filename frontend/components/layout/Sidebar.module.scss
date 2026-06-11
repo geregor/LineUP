@@ -119,12 +119,22 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 0;
+  background: none;
+  border: 0;
   color: var(--text-sec);
   font-size: 13px;
   font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
   transition: color 150ms;
 
   &:hover { color: var(--error); }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
 }
 
 .footerDivider {

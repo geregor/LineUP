@@ -35,6 +35,7 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
+  const [devVerifyUrl, setDevVerifyUrl] = useState<string | null>(null);
 
   const useCase = useMemo(() => new AuthUseCase(new AuthApi(new HttpClient())), []);
   const strength = pwStrength(password);
@@ -50,10 +51,11 @@ export default function RegisterPage() {
 
     setLoading(true);
     try {
-      await useCase.register(name, email, password);
+      const response = await useCase.register(name, email, password);
       AuthStore.clear();
       AuthStore.clearOnboarded();
       setVerificationSentTo(email);
+      setDevVerifyUrl(response.devVerifyUrl ?? null);
     } catch (err) {
       setError(getReadableApiError(err, 'Не удалось создать аккаунт.'));
     } finally {
@@ -192,6 +194,11 @@ export default function RegisterPage() {
               <p className={styles.subheading}>
                 Мы отправили письмо на <strong>{verificationSentTo}</strong>. Перейдите по ссылке из письма, чтобы подтвердить email.
               </p>
+              {devVerifyUrl && (
+                <a className={styles.submitBtn} href={devVerifyUrl}>
+                  Открыть демо-ссылку подтверждения
+                </a>
+              )}
               <button className={styles.submitBtn} type="button" onClick={() => router.push('/login')}>
                 Перейти ко входу
               </button>

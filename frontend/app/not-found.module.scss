@@ -1,0 +1,222 @@
+.page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 40px 20px;
+  background:
+    radial-gradient(circle at 18% 18%, rgba(91, 108, 249, 0.18), transparent 32%),
+    radial-gradient(circle at 82% 76%, rgba(56, 161, 105, 0.14), transparent 28%),
+    linear-gradient(135deg, var(--bg) 0%, var(--surface-alt) 100%);
+  color: var(--text);
+}
+
+.card {
+  width: min(760px, 100%);
+  position: relative;
+  overflow: hidden;
+  padding: 44px;
+  border: 1px solid rgba(var(--surface-rgb), 0.7);
+  border-radius: 32px;
+  background: rgba(var(--surface-rgb), 0.82);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(18px);
+  text-align: center;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(rgba(91, 108, 249, 0.08) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(91, 108, 249, 0.08) 1px, transparent 1px);
+    background-size: 36px 36px;
+    mask-image: radial-gradient(circle at 50% 20%, #000 0%, transparent 70%);
+  }
+}
+
+.brand,
+.visual,
+.title,
+.text,
+.actions {
+  position: relative;
+  z-index: 1;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 30px;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(91, 108, 249, 0.28);
+}
+
+.visual {
+  width: min(420px, 100%);
+  min-height: 150px;
+  margin: 0 auto 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 28px;
+  background:
+    linear-gradient(135deg, rgba(91, 108, 249, 0.12), rgba(124, 133, 250, 0.04)),
+    var(--surface);
+  border: 1px solid var(--border);
+}
+
+.code {
+  font-size: clamp(72px, 15vw, 132px);
+  line-height: 0.95;
+  font-weight: 900;
+  letter-spacing: -0.08em;
+  color: var(--primary);
+  text-shadow: 0 18px 40px rgba(91, 108, 249, 0.25);
+}
+
+.timeline {
+  width: 80%;
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+
+  span {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--primary);
+    opacity: 0.25;
+
+    &:nth-child(2) {
+      opacity: 0.55;
+    }
+
+    &:nth-child(3) {
+      opacity: 0.9;
+    }
+  }
+}
+
+.title {
+  margin: 0;
+  font-size: clamp(28px, 5vw, 44px);
+  line-height: 1.08;
+  font-weight: 850;
+  letter-spacing: -0.05em;
+}
+
+.text {
+  width: min(560px, 100%);
+  margin: 16px auto 0;
+  color: var(--text-sec);
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 30px;
+  flex-wrap: wrap;
+}
+
+.primaryLink,
+.secondaryLink {
+  min-width: 160px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 46px;
+  padding: 12px 22px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 750;
+  transition: transform 150ms ease, background 150ms ease, border-color 150ms ease;
+
+  &:hover {
+    transform: translateY(-1px);
+  }
+}
+
+.primaryLink {
+  background: var(--primary);
+  color: #fff;
+  box-shadow: 0 14px 30px rgba(91, 108, 249, 0.28);
+}
+
+.secondaryLink {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+@media (max-width: 768px) {
+  .page {
+    padding: 28px 18px;
+  }
+
+  .card {
+    padding: 34px 26px;
+    border-radius: 26px;
+  }
+
+  .brand {
+    margin-bottom: 24px;
+  }
+
+  .visual {
+    min-height: 132px;
+    border-radius: 24px;
+  }
+}
+
+@media (max-width: 520px) {
+  .page {
+    align-items: stretch;
+    padding: 18px;
+  }
+
+  .card {
+    min-height: calc(100vh - 36px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 28px 18px;
+    border-radius: 24px;
+  }
+
+  .logo {
+    width: 36px;
+    height: 36px;
+  }
+
+  .brand {
+    font-size: 20px;
+  }
+
+  .text {
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  .actions {
+    flex-direction: column;
+  }
+
+  .primaryLink,
+  .secondaryLink {
+    width: 100%;
+  }
+}

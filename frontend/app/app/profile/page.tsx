@@ -166,7 +166,8 @@ export default function ProfilePage() {
       // ignore transport errors
     } finally {
       AuthStore.clear();
-      router.push('/login');
+      AuthStore.clearOnboarded();
+      router.replace('/login');
     }
   }
 

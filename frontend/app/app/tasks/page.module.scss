@@ -433,14 +433,24 @@
 /* ─── Rows ────────────────────────────────────────────────── */
 .row {
   border-bottom: 1px solid var(--border);
-  transition: background 100ms;
+  transition: background 100ms, box-shadow 100ms;
 
   &:last-child { border-bottom: none; }
   &:hover { background: var(--surface-alt); }
 }
 
 .rowDone {
-  opacity: 0.55;
+  background: rgba(56, 161, 105, 0.06);
+
+  td:first-child {
+    box-shadow: inset 3px 0 0 var(--success);
+  }
+
+  .taskTitleBtn,
+  .taskDesc {
+    color: var(--text-muted);
+    text-decoration: line-through;
+  }
 }
 
 .rowSelected {
@@ -635,8 +645,13 @@
 }
 
 .actionBtnDone {
+  background: rgba(56, 161, 105, 0.12);
   color: var(--success, #16a34a);
-  &:hover { background: rgba(22, 163, 74, 0.08); color: var(--success, #16a34a); }
+
+  &:hover {
+    background: rgba(217, 119, 6, 0.12);
+    color: var(--warning);
+  }
 }
 
 /* ─── Table footer ────────────────────────────────────────── */
@@ -1303,6 +1318,7 @@
 
 .mobileTaskCard {
   background: var(--surface);
+  border: 1px solid transparent;
   border-radius: 14px;
   padding: 14px 16px;
   box-shadow: 0 1px 4px rgba(0,0,0,0.04);
@@ -1310,13 +1326,15 @@
   gap: 12px;
   align-items: flex-start;
   cursor: pointer;
-  transition: box-shadow 150ms;
+  transition: box-shadow 150ms, background 150ms, border-color 150ms;
 
   &:active { box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
 }
 
 .mobileTaskCardDone {
-  opacity: 0.55;
+  background: rgba(56, 161, 105, 0.08);
+  border-color: rgba(56, 161, 105, 0.22);
+  box-shadow: inset 3px 0 0 var(--success), 0 1px 4px rgba(0,0,0,0.04);
 }
 
 .mobileTaskCheckbox {
@@ -1365,7 +1383,7 @@
 
 .mobileTaskTitleDone {
   text-decoration: line-through;
-  color: var(--text-sec);
+  color: var(--text-muted);
 }
 
 .mobileTaskMeta {

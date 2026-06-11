@@ -3,10 +3,13 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useRecommendationsBadge } from '@/contexts/recommendations-badge';
 import { useNotifications } from '@/contexts/notifications-context';
 import { useTheme } from '@/contexts/theme-context';
+import { AuthStore } from '@/lib/auth-store';
+import { AuthApi } from '@/lib/api/auth-api';
+import { HttpClient } from '@/lib/http-client';
 import styles from './Sidebar.module.scss';
 
 const NAV_ITEMS = [
@@ -191,10 +194,12 @@ function timeAgo(iso: string): string {
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
   const { count: recCount } = useRecommendationsBadge();
   const { notifications, unreadCount, markRead, markAllRead } = useNotifications();
   const { theme, setTheme } = useTheme();
   const [panelOpen, setPanelOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [panelPos, setPanelPos] = useState({ top: 0, left: 0 });
@@ -217,6 +222,23 @@ export function Sidebar() {
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
   }, [panelOpen]);
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    const refreshToken = AuthStore.getRefreshToken();
+    try {
+      if (refreshToken) {
+        await new AuthApi(new HttpClient()).logout({ refreshToken });
+      }
+    } catch {
+      // Even if the network request fails, local session must be cleared.
+    } finally {
+      AuthStore.clear();
+      AuthStore.clearOnboarded();
+      router.replace('/login');
+    }
+  }
 
   return (
     <aside className={styles.sidebar}>
@@ -321,10 +343,10 @@ export function Sidebar() {
           document.body,
         )}
 
-        <Link href="/login" className={styles.logoutLink}>
+        <button type="button" className={styles.logoutLink} onClick={() => void handleLogout()} disabled={loggingOut}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
-          Выйти
-        </Link>
+          {loggingOut ? 'Выходим...' : 'Выйти'}
+        </button>
       </div>
     </aside>
   );
