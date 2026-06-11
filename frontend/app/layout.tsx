@@ -63,7 +63,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="ru">
       <head>
-        <script dangerouslySetInnerHTML={{ __html: `(function(){var AUTH=['/login','/register','/reset-password','/forgot-password','/verify-email'];if(AUTH.some(function(p){return location.pathname.startsWith(p);}))return;var t=localStorage.getItem('lineup_theme')||'light';var dark=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(dark)document.documentElement.setAttribute('data-theme','dark');})();` }} />
+        <script dangerouslySetInnerHTML={{ __html: `(function(){var AUTH=['/login','/register','/reset-password','/forgot-password','/verify-email'];if(AUTH.some(function(p){return location.pathname.startsWith(p);}))return;var uid=localStorage.getItem('lineup_user_id');var key=uid?'lineup_theme:'+uid:'lineup_theme';var t=localStorage.getItem(key)||'light';var dark=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(dark)document.documentElement.setAttribute('data-theme','dark');else document.documentElement.removeAttribute('data-theme');})();` }} />
         <link rel="manifest" href="/manifest.json" />
         <meta name="theme-color" content="#5B6CF9" />
         <link rel="apple-touch-icon" href="/icons/icon-192.png" />

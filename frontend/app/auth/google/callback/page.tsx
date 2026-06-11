@@ -47,9 +47,10 @@ export default function GoogleAuthCallbackPage() {
     const params = new URLSearchParams(window.location.search);
     const accessToken = params.get('accessToken');
     const refreshToken = params.get('refreshToken');
+    const userId = params.get('userId') ?? undefined;
 
     if (accessToken && refreshToken) {
-      AuthStore.setTokens({ accessToken, refreshToken });
+      AuthStore.setTokens({ accessToken, refreshToken }, userId);
       setTimeout(() => router.replace('/app/dashboard'), 800);
       return;
     }

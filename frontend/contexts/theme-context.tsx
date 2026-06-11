@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, PropsWithChildren, useContext, useEffect, useState } from 'react';
+import { AuthStore } from '@/lib/auth-store';
 
 type ThemeChoice = 'light' | 'dark' | 'system';
 
@@ -11,9 +12,14 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue>({ theme: 'light', setTheme: () => {} });
 
+function getThemeKey() {
+  const userId = AuthStore.getUserId();
+  return userId ? `lineup_theme:${userId}` : 'lineup_theme';
+}
+
 function getStored(): ThemeChoice {
   if (typeof window === 'undefined') return 'light';
-  const v = localStorage.getItem('lineup_theme');
+  const v = localStorage.getItem(getThemeKey());
   if (v === 'light' || v === 'dark' || v === 'system') return v;
   return 'light';
 }
@@ -61,7 +67,8 @@ export function ThemeProvider({ children }: PropsWithChildren) {
   }, [theme]);
 
   function setTheme(t: ThemeChoice) {
-    localStorage.setItem('lineup_theme', t);
+    localStorage.setItem(getThemeKey(), t);
+    localStorage.removeItem('lineup_theme');
     setThemeState(t);
   }
 

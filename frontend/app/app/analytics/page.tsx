@@ -263,7 +263,7 @@ function MobileAnalyticsView({
               <div className={styles.mobileInsightCard}>
                 <span>Занято времени</span>
                 <strong>{formatMinutes(busyMinutes)}</strong>
-                <small>сон, задачи и fixed blocks</small>
+                <small>сон, задачи и блоки времени</small>
               </div>
             </div>
 

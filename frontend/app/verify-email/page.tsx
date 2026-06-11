@@ -36,7 +36,7 @@ export default function VerifyEmailPage() {
       try {
         const response = await useCase.verifyEmail(hashToken);
         if (!active) return;
-        AuthStore.setTokens(response.tokens);
+        AuthStore.setTokens(response.tokens, response.user.id);
         setVerified(true);
         AuthStore.clearOnboarded();
         router.replace('/app/dashboard');

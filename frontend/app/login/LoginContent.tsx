@@ -32,7 +32,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const response = await useCase.login(email, password);
-      AuthStore.setTokens(response.tokens);
+      AuthStore.setTokens(response.tokens, response.user.id);
       router.push('/app/dashboard');
     } catch (err) {
       setError(getReadableApiError(err, 'Не удалось выполнить вход.'));

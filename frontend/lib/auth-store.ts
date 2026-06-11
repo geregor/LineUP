@@ -3,6 +3,7 @@
 const ACCESS_TOKEN_KEY = 'lineup_access_token';
 const REFRESH_TOKEN_KEY = 'lineup_refresh_token';
 const ONBOARDED_KEY = 'lineup_onboarded';
+const USER_ID_KEY = 'lineup_user_id';
 
 export class AuthStore {
   static setAccessToken(token: string) {
@@ -15,9 +16,20 @@ export class AuthStore {
     localStorage.setItem(REFRESH_TOKEN_KEY, token);
   }
 
-  static setTokens(tokens: { accessToken: string; refreshToken: string }) {
+  static setTokens(tokens: { accessToken: string; refreshToken: string }, userId?: string) {
     this.setAccessToken(tokens.accessToken);
     this.setRefreshToken(tokens.refreshToken);
+    if (userId) this.setUserId(userId);
+  }
+
+  static setUserId(userId: string) {
+    if (typeof window === 'undefined') return;
+    localStorage.setItem(USER_ID_KEY, userId);
+  }
+
+  static getUserId(): string | null {
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem(USER_ID_KEY);
   }
 
   static getAccessToken(): string | null {
@@ -34,6 +46,7 @@ export class AuthStore {
     if (typeof window === 'undefined') return;
     localStorage.removeItem(ACCESS_TOKEN_KEY);
     localStorage.removeItem(REFRESH_TOKEN_KEY);
+    localStorage.removeItem(USER_ID_KEY);
   }
 
   static setOnboarded() {

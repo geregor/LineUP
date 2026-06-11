@@ -279,7 +279,7 @@ function MobileDashboard({
         <div className={styles.mobileStatusCard}>
           <span>Версии</span>
           <strong>{snapshotsCount}</strong>
-          <small>snapshot</small>
+          <small>версий</small>
         </div>
       </div>
 
@@ -288,7 +288,9 @@ function MobileDashboard({
         <button type="button" onClick={onSaveSnapshot} disabled={savingSnapshot}>{savingSnapshot ? 'Сохраняем...' : 'Сохранить версию'}</button>
         <button type="button" onClick={onRestoreSnapshot} disabled={restoringSnapshot || snapshotsCount === 0}>{restoringSnapshot ? 'Восстановление...' : 'Восстановить'}</button>
         {calendarStatus?.connected && (
-          <button type="button" onClick={onSyncCalendar} disabled={syncingCalendar}>{syncingCalendar ? 'Sync...' : 'Google sync'}</button>
+          <button type="button" onClick={onSyncCalendar} disabled={syncingCalendar}>
+            {syncingCalendar ? 'Синхронизируем...' : 'Синхронизация Google'}
+          </button>
         )}
       </div>
 
@@ -729,7 +731,7 @@ export default function DashboardPage() {
           <div className={styles.metricList}>
             <span>Свободно: <strong>{fmtMinutes(todayAnalytics?.freeMinutes ?? 0)}</strong></span>
             <span>Задачи: <strong>{fmtMinutes(taskEntriesToday)}</strong></span>
-            <span>Fixed blocks: <strong>{fmtMinutes(fixedEntriesToday)}</strong></span>
+            <span>Блоки времени: <strong>{fmtMinutes(fixedEntriesToday)}</strong></span>
           </div>
         </div>
 

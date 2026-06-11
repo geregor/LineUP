@@ -15,6 +15,7 @@ import { GoogleCalendarUseCase } from '@/use-cases/google-calendar-use-case';
 import { GoogleCalendarStatus, PlanningImpact, ScheduleConflictDetail, ScheduleEntry, ScheduleSnapshot, Tag, Task, TimeBlock } from '@/types/api';
 import { Sk } from '@/components/ui/Skeleton';
 import CreateTaskModal from '@/components/tasks/CreateTaskModal';
+import { AutoPlanPrompt } from '@/components/planning/AutoPlanPrompt';
 import { BLOCK_COLOR_PRESETS, normalizeHexColor, toRepeatRule, fromRepeatRule } from '@/lib/time-block-utils';
 import { getReadableApiError } from '@/lib/api-error';
 import { useTheme } from '@/contexts/theme-context';
@@ -791,6 +792,7 @@ export default function PlannerPage() {
   const [allTags, setAllTags] = useState<Tag[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingTaskForModal, setEditingTaskForModal] = useState<Task | null>(null);
+  const [autoPlanPrompt, setAutoPlanPrompt] = useState<'task' | 'timeBlock' | null>(null);
 
   const [viewMode, setViewMode] = useState<PlannerViewMode>('week');
   const [formType, setFormType] = useState<FormType>('task');
@@ -958,6 +960,7 @@ export default function PlannerPage() {
       deadline: taskDeadline ? new Date(taskDeadline).toISOString() : null,
     };
     try {
+      const createdTask = !editingTaskId;
       setSyncing(true);
       if (editingTaskId) {
         await tasksUseCase.update(editingTaskId, payload);
@@ -977,6 +980,7 @@ export default function PlannerPage() {
       resetTaskForm();
       setShowForm(false);
       await reload();
+      if (createdTask) setAutoPlanPrompt('task');
     } catch (err) {
       setPlanMessage(getReadableApiError(err, 'Не удалось сохранить задачу.'));
     } finally {
@@ -1005,6 +1009,7 @@ export default function PlannerPage() {
     };
 
     try {
+      const createdBlock = !editingTimeBlockId;
       setSyncing(true);
       if (editingTimeBlockId) {
         await timeBlocksUseCase.update(editingTimeBlockId, payload);
@@ -1015,6 +1020,7 @@ export default function PlannerPage() {
       resetTimeBlockForm();
       setShowForm(false);
       await reload();
+      if (createdBlock) setAutoPlanPrompt('timeBlock');
     } catch (err) {
       setPlanMessage(getReadableApiError(err, 'Не удалось сохранить блок.'));
     } finally {
@@ -2354,6 +2360,8 @@ export default function PlannerPage() {
         timeBlocksUseCase={timeBlocksUseCase}
         onTaskSaved={() => void reload()}
         onTimeBlockSaved={() => void reload()}
+        onTaskCreated={() => setAutoPlanPrompt('task')}
+        onTimeBlockCreated={() => setAutoPlanPrompt('timeBlock')}
         onTagCreated={(tag) => setAllTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))}
         onClose={() => setShowCreateModal(false)}
       />
@@ -2372,6 +2380,12 @@ export default function PlannerPage() {
         onClose={() => setEditingTaskForModal(null)}
       />
     )}
+    <AutoPlanPrompt
+      open={autoPlanPrompt !== null}
+      kind={autoPlanPrompt ?? 'task'}
+      onClose={() => setAutoPlanPrompt(null)}
+      onCompleted={reload}
+    />
     {showForm && formType === 'timeBlock' && (
       <div className={styles.tbModalOverlay}>
         <div className={styles.tbModal}>

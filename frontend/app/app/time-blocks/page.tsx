@@ -8,6 +8,7 @@ import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { TimeBlocksUseCase } from '@/use-cases/time-blocks-use-case';
 import { TimeBlock } from '@/types/api';
 import { Sk } from '@/components/ui/Skeleton';
+import { AutoPlanPrompt } from '@/components/planning/AutoPlanPrompt';
 import { BLOCK_COLOR_PRESETS } from '@/lib/time-block-utils';
 import { getReadableApiError } from '@/lib/api-error';
 import styles from './page.module.scss';
@@ -81,6 +82,7 @@ export default function TimeBlocksPage() {
 
   const [showModal, setShowModal] = useState(false);
   const [editingBlock, setEditingBlock] = useState<TimeBlock | null>(null);
+  const [autoPlanPrompt, setAutoPlanPrompt] = useState(false);
   const [formSaving, setFormSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -192,6 +194,7 @@ export default function TimeBlocksPage() {
     if (!fTitle.trim() || !fStart || !fEnd) return;
     setFormSaving(true); setFormError(null);
     try {
+      const createdBlock = !editingBlock;
       const payload = {
         title:       fTitle.trim(),
         description: fDesc.trim() || undefined,
@@ -211,6 +214,7 @@ export default function TimeBlocksPage() {
       }
       setShowModal(false);
       await load();
+      if (createdBlock) setAutoPlanPrompt(true);
     } catch (e) {
       setFormError(getReadableApiError(e, 'Не удалось сохранить блок.'));
     } finally {
@@ -698,6 +702,13 @@ export default function TimeBlocksPage() {
           </div>
         </div>
       )}
+
+      <AutoPlanPrompt
+        open={autoPlanPrompt}
+        kind="timeBlock"
+        onClose={() => setAutoPlanPrompt(false)}
+        onCompleted={load}
+      />
     </div>
   );
 }

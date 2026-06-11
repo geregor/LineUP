@@ -126,6 +126,7 @@ export class GoogleCalendarService {
       const params = new URLSearchParams({
         accessToken: appTokens.accessToken,
         refreshToken: appTokens.refreshToken,
+        userId: user.id,
         googleCalendarConnected: 'true',
       });
       return `${frontendBase}/auth/google/callback?${params.toString()}`;

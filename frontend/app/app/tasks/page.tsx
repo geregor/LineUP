@@ -10,6 +10,7 @@ import { TagsUseCase } from '@/use-cases/tags-use-case';
 import { Sk } from '@/components/ui/Skeleton';
 import { TagBadge } from '@/components/ui/TagBadge';
 import CreateTaskModal from '@/components/tasks/CreateTaskModal';
+import { AutoPlanPrompt } from '@/components/planning/AutoPlanPrompt';
 import TaskDetailPanel from '@/components/tasks/TaskDetailPanel';
 import { getReadableApiError } from '@/lib/api-error';
 import { getStatusAfterDoneToggle, isTaskOverdue } from '@/lib/task-status';
@@ -348,6 +349,7 @@ export default function TasksPage() {
 
   const [showModal, setShowModal] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [autoPlanPrompt, setAutoPlanPrompt] = useState(false);
 
   const [deletingIds, setDeletingIds] = useState<string[] | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -773,6 +775,7 @@ export default function TasksPage() {
         tagsApi={tagsApi}
         tasksUseCase={useCase}
         onTaskSaved={load}
+        onTaskCreated={() => setAutoPlanPrompt(true)}
         onTagCreated={(tag) => setAllTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))}
         onClose={() => setShowModal(false)}
         editingTask={editingTask}
@@ -809,6 +812,13 @@ export default function TasksPage() {
         onTaskUpdated={() => void load()}
       />
     )}
+
+    <AutoPlanPrompt
+      open={autoPlanPrompt}
+      kind="task"
+      onClose={() => setAutoPlanPrompt(false)}
+      onCompleted={load}
+    />
     </>
   );
 }

@@ -158,6 +158,8 @@ interface Props {
   timeBlocksUseCase?: TimeBlocksUseCase;
   onTaskSaved: () => void | Promise<void>;
   onTimeBlockSaved?: () => void;
+  onTaskCreated?: () => void;
+  onTimeBlockCreated?: () => void;
   onTagCreated: (tag: Tag) => void;
   onClose: () => void;
   editingTask?: Task | null;
@@ -174,6 +176,8 @@ export default function CreateTaskModal({
   timeBlocksUseCase,
   onTaskSaved,
   onTimeBlockSaved,
+  onTaskCreated,
+  onTimeBlockCreated,
   onTagCreated,
   onClose,
   editingTask,
@@ -301,6 +305,7 @@ export default function CreateTaskModal({
     setTaskSaving(true);
     setTaskError(null);
     try {
+      let createdTask = false;
       const commonPayload = {
         title: fTitle.trim(),
         durationMin: fDuration,
@@ -327,8 +332,10 @@ export default function CreateTaskModal({
           actualStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : undefined,
         };
         await tasksUseCase.create({ ...payload, parentId: fParentId || null });
+        createdTask = true;
       }
       await onTaskSaved();
+      if (createdTask) onTaskCreated?.();
       onClose();
     } catch (err) {
       setTaskError(getReadableApiError(err, 'Не удалось сохранить задачу.'));
@@ -364,6 +371,7 @@ export default function CreateTaskModal({
         availabilityMode: bAvailabilityMode,
       });
       onTimeBlockSaved?.();
+      onTimeBlockCreated?.();
       onClose();
     } catch (err) {
       setBlockError(getReadableApiError(err, 'Не удалось создать блок.'));

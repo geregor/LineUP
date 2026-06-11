@@ -908,7 +908,7 @@ function RecommendationPreview({ item, compact }: { item: Recommendation; compac
   return (
     <div className={`${styles.previewBox} ${compact ? styles.previewBoxCompact : ''}`}>
       <div className={styles.previewHeader}>
-        <span>Preview</span>
+        <span>Предпросмотр</span>
         <span>{item.affectedTasks.length} задач</span>
       </div>
       <div className={styles.previewGrid}>
