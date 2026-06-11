@@ -7,6 +7,7 @@ const TAG_SELECT = { select: { tag: { select: { id: true, name: true, color: tru
 const SLOT_MINUTES = 15;
 
 type Interval = { start: Date; end: Date };
+type ExactSlotAvailability = { displacedTaskIds: string[] };
 type WorkHours = {
   startHour: number;
   startMinute: number;
@@ -41,9 +42,10 @@ export class TasksService {
     const shouldCreateExactEntry = Boolean(input.actualStart && !input.parentId);
     const exactStart = input.actualStart ?? null;
     const exactEnd = exactStart ? new Date(exactStart.getTime() + this.ceilToSlot(durationMin) * 60000) : null;
+    let availability: ExactSlotAvailability = { displacedTaskIds: [] };
 
     if (shouldCreateExactEntry && exactStart && exactEnd) {
-      await this.assertExactTaskSlotAvailable(userId, null, exactStart, exactEnd);
+      availability = await this.assertExactTaskSlotAvailable(userId, null, exactStart, exactEnd);
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -72,6 +74,7 @@ export class TasksService {
       }
 
       if (shouldCreateExactEntry && exactStart && exactEnd) {
+        await this.displaceTasksFromSchedule(tx, userId, availability.displacedTaskIds);
         await tx.scheduleEntry.create({
           data: {
             userId,
@@ -201,9 +204,10 @@ export class TasksService {
     const nextDurationMin = input.durationMin ?? existingTask?.durationMin ?? 0;
     const shouldSyncExactEntry = Boolean(existingTask && !existingTask.parentId && nextPreferredStart);
     const exactEnd = nextPreferredStart ? new Date(nextPreferredStart.getTime() + this.ceilToSlot(nextDurationMin) * 60000) : null;
+    let availability: ExactSlotAvailability = { displacedTaskIds: [] };
 
     if (shouldSyncExactEntry && nextPreferredStart && exactEnd) {
-      await this.assertExactTaskSlotAvailable(userId, id, nextPreferredStart, exactEnd);
+      availability = await this.assertExactTaskSlotAvailable(userId, id, nextPreferredStart, exactEnd);
     }
 
     const normalizedStatus = shouldSyncExactEntry
@@ -229,6 +233,7 @@ export class TasksService {
     if (input.actualStart !== undefined || shouldSyncExactEntry) {
       await this.prisma.$transaction(async (tx) => {
         await tx.scheduleEntry.deleteMany({ where: { userId, taskId: id, entryType: EntryType.task } });
+        await this.displaceTasksFromSchedule(tx, userId, availability.displacedTaskIds);
         if (shouldSyncExactEntry && nextPreferredStart && exactEnd) {
           await tx.scheduleEntry.create({
             data: {
@@ -272,10 +277,10 @@ export class TasksService {
       }
     }
 
-    return result;
+    return { ...result, displacedTasksCount: availability.displacedTaskIds.length };
   }
 
-  private async assertExactTaskSlotAvailable(userId: string, taskId: string | null, start: Date, end: Date) {
+  private async assertExactTaskSlotAvailable(userId: string, taskId: string | null, start: Date, end: Date): Promise<ExactSlotAvailability> {
     if (end <= start) {
       throw new ApiError('VALIDATION_ERROR', 'Время окончания должно быть позже времени начала');
     }
@@ -303,7 +308,7 @@ export class TasksService {
           ...(taskId ? { taskId: { not: taskId } } : {}),
           AND: [{ endTime: { gt: start } }, { startTime: { lt: end } }],
         },
-        include: { task: { select: { title: true } } },
+        include: { task: { select: { id: true, title: true, actualStart: true } } },
       }),
     ]);
 
@@ -323,9 +328,45 @@ export class TasksService {
     }
 
     const overlappingEntry = overlappingEntries[0];
-    if (overlappingEntry) {
-      throw new ApiError('CONFLICT', `Выбранное время пересекается с задачей "${overlappingEntry.task?.title ?? 'без названия'}"`);
+    const protectedOverlap = overlappingEntries.find((entry) => (
+      entry.isLocked ||
+      entry.source === EntrySource.manual ||
+      Boolean(entry.task?.actualStart)
+    ));
+    if (protectedOverlap) {
+      throw new ApiError('CONFLICT', `Выбранное время пересекается с задачей "${protectedOverlap.task?.title ?? 'без названия'}"`);
     }
+
+    return {
+      displacedTaskIds: [...new Set(overlappingEntries.map((entry) => entry.taskId).filter(Boolean) as string[])],
+    };
+  }
+
+  private async displaceTasksFromSchedule(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    taskIds: string[],
+  ) {
+    if (taskIds.length === 0) return;
+
+    await tx.scheduleEntry.deleteMany({
+      where: {
+        userId,
+        taskId: { in: taskIds },
+        entryType: EntryType.task,
+      },
+    });
+    await tx.task.updateMany({
+      where: {
+        userId,
+        id: { in: taskIds },
+        actualStart: null,
+      },
+      data: {
+        status: TaskStatus.pending,
+        scheduledMinutes: 0,
+      },
+    });
   }
 
   private resolveWorkHours(user: { timezone: string | null; preferredDayStart: Date | null; preferredDayEnd: Date | null } | null): WorkHours | null {

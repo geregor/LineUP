@@ -118,6 +118,7 @@ export class TasksController {
       ...(body.status !== undefined ? { status: updated.status } : {}),
       ...(body.priority !== undefined ? { priority: updated.priority } : {}),
       ...(body.title !== undefined ? { title: updated.title } : {}),
+      displacedTasksCount: res.displacedTasksCount ?? 0,
       updatedAt: updated.updatedAt.toISOString(),
     };
   }

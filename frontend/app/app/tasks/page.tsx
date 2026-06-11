@@ -349,7 +349,7 @@ export default function TasksPage() {
 
   const [showModal, setShowModal] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
-  const [autoPlanPrompt, setAutoPlanPrompt] = useState(false);
+  const [autoPlanPrompt, setAutoPlanPrompt] = useState<'task' | 'displaced' | null>(null);
 
   const [deletingIds, setDeletingIds] = useState<string[] | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -775,7 +775,8 @@ export default function TasksPage() {
         tagsApi={tagsApi}
         tasksUseCase={useCase}
         onTaskSaved={load}
-        onTaskCreated={() => setAutoPlanPrompt(true)}
+        onTaskCreated={() => setAutoPlanPrompt('task')}
+        onScheduleDisplaced={() => setAutoPlanPrompt('displaced')}
         onTagCreated={(tag) => setAllTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))}
         onClose={() => setShowModal(false)}
         editingTask={editingTask}
@@ -814,9 +815,9 @@ export default function TasksPage() {
     )}
 
     <AutoPlanPrompt
-      open={autoPlanPrompt}
-      kind="task"
-      onClose={() => setAutoPlanPrompt(false)}
+      open={autoPlanPrompt !== null}
+      kind={autoPlanPrompt ?? 'task'}
+      onClose={() => setAutoPlanPrompt(null)}
       onCompleted={load}
     />
     </>

@@ -99,6 +99,9 @@ export class TaskUpdateResponseDto {
   @ApiPropertyOptional({ example: 'Подготовить слайды (обновлено)' })
   title?: string;
 
+  @ApiProperty({ example: 0 })
+  displacedTasksCount!: number;
+
   @ApiProperty({ example: '2026-03-15T10:30:00Z' })
   updatedAt!: string;
 }

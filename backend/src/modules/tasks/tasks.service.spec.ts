@@ -188,7 +188,7 @@ describe('TasksService', () => {
 
     const result = await service.update('user-1', 'task-1', { title: 'Updated' });
 
-    expect(result).toEqual({ count: 1 });
+    expect(result).toEqual({ count: 1, displacedTasksCount: 0 });
   });
 
   it('delete() returns success on owned task', async () => {
@@ -204,6 +204,80 @@ describe('TasksService', () => {
 
     await expect(service.update('user-2', 'task-1', { title: 'Updated' }))
       .rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('update() with exact actualStart displaces overlapping automatic task', async () => {
+    const actualStart = new Date('2026-05-11T10:00:00.000Z');
+    jest.spyOn(prisma.task, 'findFirst').mockResolvedValueOnce({
+      id: 'task-1',
+      durationMin: 60,
+      actualStart: null,
+      status: TaskStatus.pending,
+      parentId: null,
+    } as never);
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValueOnce({
+      timezone: 'UTC',
+      preferredDayStart: new Date('1970-01-01T09:00:00.000Z'),
+      preferredDayEnd: new Date('1970-01-01T20:00:00.000Z'),
+    } as never);
+    jest.spyOn(prisma.timeBlock, 'findMany').mockResolvedValueOnce([] as never);
+    jest.spyOn(prisma.scheduleEntry, 'findMany').mockResolvedValueOnce([
+      {
+        id: 'entry-auto',
+        taskId: 'auto-task',
+        source: EntrySource.system,
+        isLocked: false,
+        task: { id: 'auto-task', title: 'Автоматическая задача', actualStart: null },
+      },
+    ] as never);
+    jest.spyOn(prisma.task, 'updateMany')
+      .mockResolvedValueOnce({ count: 1 } as never)
+      .mockResolvedValueOnce({ count: 1 } as never);
+    jest.spyOn(prisma.scheduleEntry, 'deleteMany').mockResolvedValue({ count: 1 } as never);
+    jest.spyOn(prisma.scheduleEntry, 'create').mockResolvedValueOnce({ id: 'entry-manual' } as never);
+
+    const result = await service.update('user-1', 'task-1', { actualStart, durationMin: 60 });
+
+    expect(result.displacedTasksCount).toBe(1);
+    expect(prisma.scheduleEntry.deleteMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ taskId: { in: ['auto-task'] } }),
+    }));
+    expect(prisma.task.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { in: ['auto-task'] }, actualStart: null }),
+      data: expect.objectContaining({ status: TaskStatus.pending, scheduledMinutes: 0 }),
+    }));
+  });
+
+  it('update() with exact actualStart keeps manually fixed task protected', async () => {
+    const actualStart = new Date('2026-05-11T10:00:00.000Z');
+    jest.spyOn(prisma.task, 'findFirst').mockResolvedValueOnce({
+      id: 'task-1',
+      durationMin: 60,
+      actualStart: null,
+      status: TaskStatus.pending,
+      parentId: null,
+    } as never);
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValueOnce({
+      timezone: 'UTC',
+      preferredDayStart: new Date('1970-01-01T09:00:00.000Z'),
+      preferredDayEnd: new Date('1970-01-01T20:00:00.000Z'),
+    } as never);
+    jest.spyOn(prisma.timeBlock, 'findMany').mockResolvedValueOnce([] as never);
+    jest.spyOn(prisma.scheduleEntry, 'findMany').mockResolvedValueOnce([
+      {
+        id: 'entry-manual',
+        taskId: 'manual-task',
+        source: EntrySource.manual,
+        isLocked: false,
+        task: { id: 'manual-task', title: 'Ручная задача', actualStart },
+      },
+    ] as never);
+
+    await expect(service.update('user-1', 'task-1', { actualStart, durationMin: 60 }))
+      .rejects.toMatchObject({
+        code: 'CONFLICT',
+        message: 'Выбранное время пересекается с задачей "Ручная задача"',
+      });
   });
 
   it('delete() with wrong userId throws NOT_FOUND', async () => {

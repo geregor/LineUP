@@ -160,6 +160,7 @@ interface Props {
   onTimeBlockSaved?: () => void;
   onTaskCreated?: () => void;
   onTimeBlockCreated?: () => void;
+  onScheduleDisplaced?: () => void;
   onTagCreated: (tag: Tag) => void;
   onClose: () => void;
   editingTask?: Task | null;
@@ -178,6 +179,7 @@ export default function CreateTaskModal({
   onTimeBlockSaved,
   onTaskCreated,
   onTimeBlockCreated,
+  onScheduleDisplaced,
   onTagCreated,
   onClose,
   editingTask,
@@ -323,7 +325,8 @@ export default function CreateTaskModal({
           deadline: deadlineToIso(fDeadline),
           actualStart: fPreferredStart ? new Date(fPreferredStart).toISOString() : null,
         };
-        await tasksUseCase.update(editingTask.id, payload);
+        const result = await tasksUseCase.update(editingTask.id, payload);
+        if (result.displacedTasksCount > 0) onScheduleDisplaced?.();
       } else {
         const payload = {
           ...commonPayload,

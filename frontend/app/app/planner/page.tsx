@@ -792,7 +792,7 @@ export default function PlannerPage() {
   const [allTags, setAllTags] = useState<Tag[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingTaskForModal, setEditingTaskForModal] = useState<Task | null>(null);
-  const [autoPlanPrompt, setAutoPlanPrompt] = useState<'task' | 'timeBlock' | null>(null);
+  const [autoPlanPrompt, setAutoPlanPrompt] = useState<'task' | 'timeBlock' | 'displaced' | null>(null);
 
   const [viewMode, setViewMode] = useState<PlannerViewMode>('week');
   const [formType, setFormType] = useState<FormType>('task');
@@ -963,7 +963,8 @@ export default function PlannerPage() {
       const createdTask = !editingTaskId;
       setSyncing(true);
       if (editingTaskId) {
-        await tasksUseCase.update(editingTaskId, payload);
+        const result = await tasksUseCase.update(editingTaskId, payload);
+        if (result.displacedTasksCount > 0) setAutoPlanPrompt('displaced');
       } else {
         await tasksUseCase.create({
           title: payload.title,
@@ -2362,6 +2363,7 @@ export default function PlannerPage() {
         onTimeBlockSaved={() => void reload()}
         onTaskCreated={() => setAutoPlanPrompt('task')}
         onTimeBlockCreated={() => setAutoPlanPrompt('timeBlock')}
+        onScheduleDisplaced={() => setAutoPlanPrompt('displaced')}
         onTagCreated={(tag) => setAllTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))}
         onClose={() => setShowCreateModal(false)}
       />

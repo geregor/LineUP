@@ -54,7 +54,7 @@ export class TasksApi {
       tagIds: string[];
     }>,
   ) {
-    return this.client.patch<{ id: string; status?: string; priority?: number; title?: string; updatedAt: string }>(
+    return this.client.patch<{ id: string; status?: string; priority?: number; title?: string; displacedTasksCount: number; updatedAt: string }>(
       `/tasks/${id}`,
       input,
     );

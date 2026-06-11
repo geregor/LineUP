@@ -6,7 +6,7 @@ import { getReadableApiError } from '@/lib/api-error';
 import { ScheduleUseCase } from '@/use-cases/schedule-use-case';
 import styles from './AutoPlanPrompt.module.scss';
 
-type AutoPlanPromptKind = 'task' | 'timeBlock';
+type AutoPlanPromptKind = 'task' | 'timeBlock' | 'displaced';
 
 type Props = {
   open: boolean;
@@ -50,11 +50,18 @@ export function AutoPlanPrompt({ open, kind, onClose, onCompleted }: Props) {
     }
   }
 
-  const title = kind === 'task' ? 'Задача создана' : 'Блок времени создан';
+  const title =
+    kind === 'timeBlock'
+      ? 'Блок времени создан'
+      : kind === 'displaced'
+        ? 'Есть вытесненные задачи'
+        : 'Задача создана';
   const text =
-    kind === 'task'
-      ? 'Можно сразу перестроить расписание и найти для задачи свободное время.'
-      : 'Можно сразу перестроить расписание с учетом нового ограничения.';
+    kind === 'timeBlock'
+      ? 'Можно сразу перестроить расписание с учетом нового ограничения.'
+      : kind === 'displaced'
+        ? 'Точное время сохранено, а пересекающиеся автоматические задачи ожидают нового размещения.'
+        : 'Можно сразу перестроить расписание и найти для задачи свободное время.';
 
   return (
     <div className={styles.prompt} role="status" aria-live="polite">
