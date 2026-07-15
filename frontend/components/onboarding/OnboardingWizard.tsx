@@ -63,16 +63,13 @@ export function OnboardingWizard({ onComplete }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Step 1
   const [dayStart, setDayStart] = useState('09:00');
   const [dayEnd, setDayEnd] = useState('20:00');
 
-  // Step 2
   const [taskTitle, setTaskTitle] = useState('');
   const [durationMin, setDurationMin] = useState(60);
   const [priority, setPriority] = useState(2);
 
-  // Step 3
   const [sleepStart, setSleepStart] = useState('23:00');
   const [sleepEnd, setSleepEnd] = useState('07:00');
 
@@ -117,7 +114,7 @@ export function OnboardingWizard({ onComplete }: Props) {
     try {
       await tasksApi.create({ title: taskTitle.trim(), durationMin, priority, complexity: 2, isSplitAllowed: false });
     } catch {
-      // non-blocking — allow continuing
+      // Создание задачи не блокирует онбординг — пользователь продолжает
     } finally {
       setLoading(false);
       advance();

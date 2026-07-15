@@ -77,7 +77,7 @@ export default function ProfilePage() {
   const [disconnectLoading, setDisconnectLoading] = useState(false);
   const googleCalendar = useMemo(() => new GoogleCalendarUseCase(googleCalendarApi), [googleCalendarApi]);
 
-  // Saved indicator in topbar
+  // Индикатор сохранения в шапке
   const [savedVisible, setSavedVisible] = useState(false);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -87,7 +87,6 @@ export default function ProfilePage() {
     savedTimerRef.current = setTimeout(() => setSavedVisible(false), 4000);
   }
 
-  // Work hours state
   const [dayStart, setDayStart] = useState('');
   const [dayEnd, setDayEnd] = useState('');
   const [savedDayStart, setSavedDayStart] = useState('');
@@ -97,7 +96,6 @@ export default function ProfilePage() {
 
   const workHoursDirty = (dayStart !== savedDayStart || dayEnd !== savedDayEnd) && !!dayStart && !!dayEnd;
 
-  // Notifications state
   const [notifEnabled, setNotifEnabled] = useState(true);
   const [savedNotifEnabled, setSavedNotifEnabled] = useState(true);
   const [notifLoading, setNotifLoading] = useState(false);
@@ -106,7 +104,6 @@ export default function ProfilePage() {
 
   const notifDirty = notifEnabled !== savedNotifEnabled;
 
-  // Push notifications state
   const [pushPermission, setPushPermission] = useState<NotificationPermission>('default');
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
@@ -163,7 +160,7 @@ export default function ProfilePage() {
     try {
       if (refreshToken) await authApi.logout({ refreshToken });
     } catch {
-      // ignore transport errors
+      // Ошибки сети при logout игнорируем — сессия очищается локально
     } finally {
       AuthStore.clear();
       AuthStore.clearOnboarded();
@@ -321,16 +318,18 @@ export default function ProfilePage() {
         setPushMessage({ text: 'Уведомления заблокированы в настройках браузера.', type: 'error' });
         return;
       }
-      const result = await Notification.requestPermission();
+      // Запускаем параллельно с диалогом — пока пользователь читает, SW и ключ уже грузятся
+      const [result, reg, { key }] = await Promise.all([
+        Notification.requestPermission(),
+        navigator.serviceWorker.ready,
+        notificationsApi.getVapidPublicKey(),
+      ]);
       setPushPermission(result);
       if (result !== 'granted') {
         setPushMessage({ text: 'Разрешение не получено.', type: 'error' });
         return;
       }
-      const reg = await navigator.serviceWorker.ready;
       console.log('[Push] SW scope:', reg.scope, '| active state:', reg.active?.state);
-
-      const { key } = await notificationsApi.getVapidPublicKey();
       if (!key) { setPushMessage({ text: 'Сервер не поддерживает push-уведомления.', type: 'error' }); return; }
 
       const decodedKey = urlBase64ToUint8Array(key);
@@ -344,7 +343,10 @@ export default function ProfilePage() {
         applicationServerKey: decodedKey.buffer as ArrayBuffer,
       });
       const json = sub.toJSON();
-      if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
+      if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+        setPushMessage({ text: 'Не удалось получить данные подписки от браузера.', type: 'error' });
+        return;
+      }
       await notificationsApi.subscribePush({ endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth });
       setPushSubscribed(true);
       setPushMessage({ text: 'Push-уведомления включены.', type: 'success' });

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Sk } from '@/components/ui/Skeleton';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useApiFactory } from '@/hooks/use-api-factory';
@@ -70,9 +71,25 @@ const STATUS_CONFIG: Record<RecommendationStatus, { label: string; className: st
 
 const TYPE_ORDER = ['reduce_load', 'reschedule_day', 'add_buffer', 'move_task', 'split_task'];
 
+function getCtaPath(item: Recommendation): string | null {
+  if (item.affectedTasks.length > 0) return null;
+  if (item.type === 'add_buffer') return '/app/planner?newBlock=personal';
+  if (item.type === 'reduce_load' && item.targetDate) return `/app/planner?date=${item.targetDate.slice(0, 10)}`;
+  if (item.type === 'reschedule_day' && item.taskId) return `/app/tasks?editTask=${item.taskId}`;
+  return null;
+}
+
+function getApplyLabel(item: Recommendation): string {
+  if (!getCtaPath(item)) return 'Применить';
+  if (item.type === 'add_buffer') return 'Создать блок отдыха';
+  if (item.type === 'reduce_load') return 'Открыть в планировщике';
+  if (item.type === 'reschedule_day') return 'Открыть задачу';
+  return 'Применить';
+}
+
 function getRecommendationStatus(item: Recommendation, stale: boolean): RecommendationStatus {
   if (item.status) return 'applied';
-  if (item.affectedTasks.length === 0) return 'blocked';
+  if (item.affectedTasks.length === 0 && item.type !== 'split_task' && !getCtaPath(item)) return 'blocked';
   if (stale) return 'stale';
   return 'new';
 }
@@ -394,7 +411,7 @@ function MobileRecCard({
       ) : (
         <button className={styles.mobileApplyBtn} onClick={() => onApply(item.id)}>
           <IconArrowRight size={15} />
-          Применить
+          {getApplyLabel(item)}
         </button>
       )}
     </div>
@@ -440,6 +457,7 @@ function MobileRecSkeleton() {
 
 export default function RecommendationsPage() {
   const authorized = useAuthGuard();
+  const router = useRouter();
   const { recommendationsApi, scheduleApi } = useApiFactory();
   const useCase = useMemo(() => new RecommendationsUseCase(recommendationsApi), [recommendationsApi]);
   const scheduleUseCase = useMemo(() => new ScheduleUseCase(scheduleApi), [scheduleApi]);
@@ -536,8 +554,13 @@ export default function RecommendationsPage() {
         movedTasks: response.appliedMutations,
       });
       setError(null);
-      setBanner({ text: `Рекомендация применена: изменений ${response.appliedMutations}`, type: 'success' });
       refreshBadge();
+      const ctaPath = getCtaPath(response.recommendation);
+      if (ctaPath) {
+        router.push(ctaPath);
+        return;
+      }
+      setBanner({ text: `Рекомендация применена: изменений ${response.appliedMutations}`, type: 'success' });
     } catch (err) {
       setError(getReadableApiError(err, 'Не удалось применить рекомендацию.'));
     } finally {
@@ -725,7 +748,7 @@ function RecCard({
   const status = getRecommendationStatus(item, stale);
   const statusCfg = STATUS_CONFIG[status];
 
-  // Build impact metric cells
+  // Ячейки с метриками влияния рекомендации
   type MetricDef = { label: string; value?: string; from?: string; to?: string; toColor?: string };
   const metrics: MetricDef[] = [];
 
@@ -814,7 +837,7 @@ function RecCard({
           </button>
         ) : (
           <button className={styles.applyBtn} onClick={() => onApply(item.id)}>
-            Применить
+            {getApplyLabel(item)}
             <IconArrowRight size={14} />
           </button>
         )}
@@ -898,9 +921,21 @@ function RecCard({
 
 function RecommendationPreview({ item, compact }: { item: Recommendation; compact?: boolean }) {
   if (item.affectedTasks.length === 0) {
+    let msg: string;
+    if (item.type === 'split_task') {
+      msg = 'При применении будет включена автоматическая разбивка задачи на части — алгоритм планирования сможет разместить её в расписании несколькими блоками.';
+    } else if (item.type === 'add_buffer') {
+      msg = 'При нажатии откроется планировщик с формой создания блока «Личное время». Добавьте регулярное время для отдыха — это снизит усталость и повысит продуктивность.';
+    } else if (item.type === 'reduce_load') {
+      msg = 'При нажатии откроется планировщик на перегруженный день. Перенесите часть задач на другой день вручную, чтобы снизить нагрузку.';
+    } else if (item.type === 'reschedule_day' && item.taskId) {
+      msg = 'При нажатии откроется карточка задачи для редактирования. Измените дедлайн или сократите длительность — тогда алгоритм сможет вписать задачу в расписание.';
+    } else {
+      msg = 'Автоматическое изменение не предусмотрено. Карточка объясняет проблему и возможное направление решения.';
+    }
     return (
       <div className={`${styles.previewBox} ${compact ? styles.previewBoxCompact : ''}`}>
-        <div className={styles.previewEmpty}>Автоматическое изменение не предусмотрено. Карточка объясняет проблему и возможное направление решения.</div>
+        <div className={styles.previewEmpty}>{msg}</div>
       </div>
     );
   }

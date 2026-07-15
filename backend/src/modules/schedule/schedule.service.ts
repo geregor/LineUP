@@ -4,6 +4,21 @@ import { EntrySource, EntryType, Prisma, TaskStatus, TimeBlockAvailabilityMode, 
 import { randomUUID } from 'crypto';
 import { ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  Interval,
+  SLOT_MINUTES,
+  WorkHours,
+  buildWorkHourWindows,
+  ceilToSlot,
+  clipToRange,
+  extractRuleValue,
+  normalizeIntervals,
+  resolveWorkHours,
+  roundUpToSlot,
+  subtractIntervals,
+  sumIntervals,
+  toByDay,
+} from '../common/interval-utils';
 
 type RebuildStrategy = 'compress' | 'break_optimized';
 type ConflictReasonCode =
@@ -13,11 +28,6 @@ type ConflictReasonCode =
   | 'BLOCKED_BY_FIXED_TIME'
   | 'DEPENDENCY_NOT_DONE'
   | 'OUTSIDE_WORK_HOURS';
-
-type Interval = {
-  start: Date;
-  end: Date;
-};
 
 type TaskCandidate = {
   id: string;
@@ -50,14 +60,6 @@ type ExpandedBlock = {
   end: Date;
 };
 
-type WorkHours = {
-  startHour: number;
-  startMinute: number;
-  endHour: number;
-  endMinute: number;
-  timezone: string;
-};
-
 type SnapshotSummary = {
   id: string;
   createdByAction: string;
@@ -75,8 +77,6 @@ type PlanningImpact = {
   movedTasks: number;
 };
 
-
-const SLOT_MINUTES = 15;
 
 @Injectable()
 export class ScheduleService {
@@ -224,7 +224,7 @@ export class ScheduleService {
       throw new ApiError('CONFLICT', 'Выбранное время пересекается с другой задачей');
     }
 
-    const workHours = this.resolveWorkHours(user);
+    const workHours = resolveWorkHours(user);
     const expandedBlocks = this.expandBlocks(timeBlocks, nextStart, nextEnd);
     const availabilityWindows = this.buildAvailabilityWindows(expandedBlocks, nextStart, nextEnd, workHours);
     const fitsAvailability = availabilityWindows.some((window) => nextStart >= window.start && nextEnd <= window.end);
@@ -344,8 +344,8 @@ export class ScheduleService {
       return left.createdAt.getTime() - right.createdAt.getTime();
     });
 
-    const workHours = this.resolveWorkHours(user);
-    const workHourWindows = workHours ? this.buildWorkHourWindows(from, to, workHours) : null;
+    const workHours = resolveWorkHours(user);
+    const workHourWindows = workHours ? buildWorkHourWindows(from, to, workHours) : null;
     const availabilityWindows = this.buildAvailabilityWindows(expandedBlocks, from, to, workHours);
     const scheduledEntries: Prisma.ScheduleEntryCreateManyInput[] = [];
     const taskPlacements: Interval[] = [];
@@ -353,7 +353,7 @@ export class ScheduleService {
     const conflictDetails: ScheduleConflictDetail[] = [];
     const scheduledEndByTaskId = new Map<string, Date>();
 
-    // Multi-pass: tasks with unresolved dependencies are deferred to the next pass
+    // Многопроходное планирование: задачи с неразрешёнными зависимостями переносятся на следующий проход
     const remaining = [...sortedTasks];
     for (let pass = 0; pass < 3 && remaining.length > 0; pass++) {
       const deferred: TaskCandidate[] = [];
@@ -639,22 +639,22 @@ export class ScheduleService {
     to: Date,
   ) {
     const totalMinutes = Math.max(0, Math.round((to.getTime() - from.getTime()) / 60000));
-    const sleepMinutes = this.sumIntervals(this.normalizeIntervals(
+    const sleepMinutes = sumIntervals(normalizeIntervals(
       expandedBlocks
         .filter((block) => block.type === TimeBlockType.sleep)
-        .map((block) => this.clipToRange(block.start, block.end, from, to))
+        .map((block) => clipToRange(block.start, block.end, from, to))
         .filter((interval): interval is Interval => !!interval),
     ));
-    const occupiedMinutes = this.sumIntervals(this.normalizeIntervals(
+    const occupiedMinutes = sumIntervals(normalizeIntervals(
       expandedBlocks
         .filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep)
-        .map((block) => this.clipToRange(block.start, block.end, from, to))
+        .map((block) => clipToRange(block.start, block.end, from, to))
         .filter((interval): interval is Interval => !!interval),
     ));
-    const taskMinutes = this.sumIntervals(this.normalizeIntervals(
+    const taskMinutes = sumIntervals(normalizeIntervals(
       entries
         .filter((entry) => entry.entryType === EntryType.task)
-        .map((entry) => this.clipToRange(new Date(entry.startTime), new Date(entry.endTime), from, to))
+        .map((entry) => clipToRange(new Date(entry.startTime), new Date(entry.endTime), from, to))
         .filter((interval): interval is Interval => !!interval),
     ));
     const awakeMinutes = Math.max(1, totalMinutes - sleepMinutes);
@@ -685,130 +685,22 @@ export class ScheduleService {
     }).length;
   }
 
-  private clipToRange(start: Date, end: Date, rangeStart: Date, rangeEnd: Date) {
-    if (end <= rangeStart || start >= rangeEnd) return null;
-    return {
-      start: start < rangeStart ? rangeStart : start,
-      end: end > rangeEnd ? rangeEnd : end,
-    };
-  }
-
   private buildAvailabilityWindows(blocks: ExpandedBlock[], from: Date, to: Date, workHours: WorkHours | null = null) {
     const baseWindows = workHours
-      ? this.buildWorkHourWindows(from, to, workHours)
+      ? buildWorkHourWindows(from, to, workHours)
       : [{ start: from, end: to }];
 
-    const busyBlocks = this.normalizeIntervals(
+    const busyBlocks = normalizeIntervals(
       blocks
         .filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time)
         .map((block) => ({ start: block.start, end: block.end })),
     );
 
-    return this.subtractIntervals(this.normalizeIntervals(baseWindows), busyBlocks);
+    return subtractIntervals(normalizeIntervals(baseWindows), busyBlocks);
   }
 
   private getAvailabilityMode(block: { availabilityMode?: TimeBlockAvailabilityMode | null }) {
     return block.availabilityMode ?? TimeBlockAvailabilityMode.visual_only;
-  }
-
-  private resolveWorkHours(user: { timezone: string | null; preferredDayStart: Date | null; preferredDayEnd: Date | null } | null): WorkHours | null {
-    if (!user?.preferredDayStart || !user.preferredDayEnd) return null;
-
-    const startHour = user.preferredDayStart.getUTCHours();
-    const startMinute = user.preferredDayStart.getUTCMinutes();
-    const endHour = user.preferredDayEnd.getUTCHours();
-    const endMinute = user.preferredDayEnd.getUTCMinutes();
-    const startTotal = startHour * 60 + startMinute;
-    const endTotal = endHour * 60 + endMinute;
-
-    if (endTotal <= startTotal) return null;
-
-    return {
-      startHour,
-      startMinute,
-      endHour,
-      endMinute,
-      timezone: user.timezone || 'UTC',
-    };
-  }
-
-  private buildWorkHourWindows(from: Date, to: Date, workHours: WorkHours): Interval[] {
-    const windows: Interval[] = [];
-    let cursor = this.getZonedDateParts(from, workHours.timezone);
-    const endKey = this.zonedDateKey(this.getZonedDateParts(to, workHours.timezone));
-
-    while (this.zonedDateKey(cursor) <= endKey) {
-      const start = this.zonedTimeToUtc(cursor.year, cursor.month, cursor.day, workHours.startHour, workHours.startMinute, workHours.timezone);
-      const end = this.zonedTimeToUtc(cursor.year, cursor.month, cursor.day, workHours.endHour, workHours.endMinute, workHours.timezone);
-      const clipped = this.clipToRange(start, end, from, to);
-      if (clipped) windows.push(clipped);
-      cursor = this.addUtcCalendarDay(cursor);
-    }
-
-    return this.normalizeIntervals(windows);
-  }
-
-  private getZonedDateParts(date: Date, timeZone: string) {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(date);
-
-    return {
-      year: Number(parts.find((part) => part.type === 'year')?.value),
-      month: Number(parts.find((part) => part.type === 'month')?.value),
-      day: Number(parts.find((part) => part.type === 'day')?.value),
-    };
-  }
-
-  private getZonedDateTimeParts(date: Date, timeZone: string) {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(date);
-
-    return {
-      year: Number(parts.find((part) => part.type === 'year')?.value),
-      month: Number(parts.find((part) => part.type === 'month')?.value),
-      day: Number(parts.find((part) => part.type === 'day')?.value),
-      hour: Number(parts.find((part) => part.type === 'hour')?.value),
-      minute: Number(parts.find((part) => part.type === 'minute')?.value),
-      second: Number(parts.find((part) => part.type === 'second')?.value),
-    };
-  }
-
-  private zonedTimeToUtc(year: number, month: number, day: number, hour: number, minute: number, timeZone: string) {
-    const desiredUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-    let guess = new Date(desiredUtc);
-
-    for (let i = 0; i < 2; i++) {
-      const actual = this.getZonedDateTimeParts(guess, timeZone);
-      const actualUtc = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second, 0);
-      guess = new Date(guess.getTime() + (desiredUtc - actualUtc));
-    }
-
-    return guess;
-  }
-
-  private zonedDateKey(parts: { year: number; month: number; day: number }) {
-    return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
-  }
-
-  private addUtcCalendarDay(parts: { year: number; month: number; day: number }) {
-    const next = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1, 12, 0, 0, 0));
-    return {
-      year: next.getUTCFullYear(),
-      month: next.getUTCMonth() + 1,
-      day: next.getUTCDate(),
-    };
   }
 
   private findPlacement(
@@ -820,9 +712,9 @@ export class ScheduleService {
     strategy: RebuildStrategy,
     breakDurationMin: number,
   ) {
-    const taskDuration = this.ceilToSlot(task.durationMin);
-    const breakDuration = strategy === 'break_optimized' ? this.ceilToSlot(breakDurationMin) : 0;
-    const busyIntervals = this.normalizeIntervals(
+    const taskDuration = ceilToSlot(task.durationMin);
+    const breakDuration = strategy === 'break_optimized' ? ceilToSlot(breakDurationMin) : 0;
+    const busyIntervals = normalizeIntervals(
       scheduledTasks.map((interval) => ({
         start: interval.start,
         end: new Date(interval.end.getTime() + breakDuration * 60000),
@@ -830,7 +722,7 @@ export class ScheduleService {
     );
 
     if (task.actualStart && task.actualStart >= from && task.actualStart < to) {
-      const exactStart = this.roundUpToSlot(task.actualStart);
+      const exactStart = roundUpToSlot(task.actualStart);
       const exactEnd = new Date(exactStart.getTime() + taskDuration * 60000);
       const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
 
@@ -846,7 +738,7 @@ export class ScheduleService {
       return fitsAvailability && !collides ? { start: exactStart, end: exactEnd } : null;
     }
 
-    const earliestStart = this.roundUpToSlot(task.actualStart && task.actualStart > from ? task.actualStart : from);
+    const earliestStart = roundUpToSlot(task.actualStart && task.actualStart > from ? task.actualStart : from);
     const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
 
     for (const window of availabilityWindows) {
@@ -855,7 +747,7 @@ export class ScheduleService {
 
       if (availableStart >= availableEnd) continue;
 
-      let cursor = this.roundUpToSlot(availableStart);
+      let cursor = roundUpToSlot(availableStart);
 
       while (cursor.getTime() + taskDuration * 60000 <= availableEnd.getTime()) {
         const candidateEnd = new Date(cursor.getTime() + taskDuration * 60000);
@@ -882,8 +774,8 @@ export class ScheduleService {
   ) {
     if (!task.actualStart) return false;
     if (task.actualStart < from || task.actualStart >= to) return false;
-    const exactStart = this.roundUpToSlot(task.actualStart);
-    const exactEnd = new Date(exactStart.getTime() + this.ceilToSlot(task.durationMin) * 60000);
+    const exactStart = roundUpToSlot(task.actualStart);
+    const exactEnd = new Date(exactStart.getTime() + ceilToSlot(task.durationMin) * 60000);
     return !workHourWindows.some((interval) => exactStart >= interval.start && exactEnd <= interval.end);
   }
 
@@ -943,8 +835,8 @@ export class ScheduleService {
     strategy: RebuildStrategy,
     breakDurationMin: number,
   ): ScheduleConflictDetail {
-    const durationMin = this.ceilToSlot(task.durationMin);
-    const earliestStart = this.roundUpToSlot(task.actualStart && task.actualStart > from ? task.actualStart : from);
+    const durationMin = ceilToSlot(task.durationMin);
+    const earliestStart = roundUpToSlot(task.actualStart && task.actualStart > from ? task.actualStart : from);
     const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
     const clippedWindows = availabilityWindows
       .map((window) => ({
@@ -986,14 +878,14 @@ export class ScheduleService {
       );
     }
 
-    const breakDuration = strategy === 'break_optimized' ? this.ceilToSlot(breakDurationMin) : 0;
-    const busyIntervals = this.normalizeIntervals(
+    const breakDuration = strategy === 'break_optimized' ? ceilToSlot(breakDurationMin) : 0;
+    const busyIntervals = normalizeIntervals(
       scheduledTasks.map((interval) => ({
         start: interval.start,
         end: new Date(interval.end.getTime() + breakDuration * 60000),
       })),
     );
-    const freeAfterScheduled = this.subtractIntervals(clippedWindows, busyIntervals);
+    const freeAfterScheduled = subtractIntervals(clippedWindows, busyIntervals);
     const longestFreeMin = this.longestIntervalMinutes(freeAfterScheduled);
 
     if (longestFreeMin < durationMin) {
@@ -1082,8 +974,8 @@ export class ScheduleService {
     }
 
     const durationMs = endTime.getTime() - startTime.getTime();
-    const freq = this.extractRuleValue(repeatRule, 'FREQ');
-    const byDay = this.extractRuleValue(repeatRule, 'BYDAY');
+    const freq = extractRuleValue(repeatRule, 'FREQ');
+    const byDay = extractRuleValue(repeatRule, 'BYDAY');
     const occurrences: Interval[] = [];
 
     if (freq === 'DAILY') {
@@ -1101,12 +993,12 @@ export class ScheduleService {
     if (freq === 'WEEKLY') {
       const allowedDays = byDay
         ? new Set(byDay.split(',').filter(Boolean))
-        : new Set([this.toByDay(startTime)]);
+        : new Set([toByDay(startTime)]);
       const cursor = new Date(from);
       cursor.setHours(startTime.getHours(), startTime.getMinutes(), startTime.getSeconds(), startTime.getMilliseconds());
 
       while (cursor <= to) {
-        const weekday = this.toByDay(cursor);
+        const weekday = toByDay(cursor);
         if (allowedDays.has(weekday)) {
           const occurrenceEnd = new Date(cursor.getTime() + durationMs);
           if (occurrenceEnd >= from && cursor <= to) {
@@ -1119,64 +1011,6 @@ export class ScheduleService {
     }
 
     return endTime >= from && startTime <= to ? [{ start: startTime, end: endTime }] : [];
-  }
-
-  private extractRuleValue(rule: string, key: string) {
-    const match = rule.split(';').find((part) => part.startsWith(`${key}=`));
-    return match ? match.slice(key.length + 1) : null;
-  }
-
-  private toByDay(date: Date) {
-    const weekdays = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-    return weekdays[date.getDay()];
-  }
-
-  private normalizeIntervals(intervals: Interval[]) {
-    const sorted = [...intervals]
-      .filter((interval) => interval.start < interval.end)
-      .sort((left, right) => left.start.getTime() - right.start.getTime());
-
-    if (sorted.length === 0) return [];
-
-    const merged: Interval[] = [sorted[0]];
-
-    for (const interval of sorted.slice(1)) {
-      const last = merged[merged.length - 1];
-      if (interval.start <= last.end) {
-        if (interval.end > last.end) last.end = interval.end;
-        continue;
-      }
-      merged.push({ start: interval.start, end: interval.end });
-    }
-
-    return merged;
-  }
-
-  private sumIntervals(intervals: Interval[]) {
-    return intervals.reduce((sum, interval) => sum + Math.round((interval.end.getTime() - interval.start.getTime()) / 60000), 0);
-  }
-
-  private subtractIntervals(base: Interval[], occupied: Interval[]) {
-    let result = [...base];
-
-    for (const busy of occupied) {
-      const next: Interval[] = [];
-      for (const interval of result) {
-        if (busy.end <= interval.start || busy.start >= interval.end) {
-          next.push(interval);
-          continue;
-        }
-        if (busy.start > interval.start) {
-          next.push({ start: interval.start, end: busy.start });
-        }
-        if (busy.end < interval.end) {
-          next.push({ start: busy.end, end: interval.end });
-        }
-      }
-      result = next;
-    }
-
-    return result.filter((interval) => interval.start < interval.end);
   }
 
   private intersectIntervals(left: Interval[], right: Interval[]) {
@@ -1192,22 +1026,7 @@ export class ScheduleService {
       }
     }
 
-    return this.normalizeIntervals(result);
-  }
-
-  private ceilToSlot(minutes: number) {
-    return Math.max(SLOT_MINUTES, Math.ceil(minutes / SLOT_MINUTES) * SLOT_MINUTES);
-  }
-
-  private roundUpToSlot(date: Date) {
-    const rounded = new Date(date);
-    rounded.setSeconds(0, 0);
-    const minutes = rounded.getMinutes();
-    const mod = minutes % SLOT_MINUTES;
-    if (mod !== 0) {
-      rounded.setMinutes(minutes + (SLOT_MINUTES - mod));
-    }
-    return rounded;
+    return normalizeIntervals(result);
   }
 
   private collectOverloadDays(entries: Prisma.ScheduleEntryCreateManyInput[]) {

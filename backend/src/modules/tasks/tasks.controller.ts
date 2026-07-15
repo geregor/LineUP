@@ -103,13 +103,14 @@ export class TasksController {
     const userId = req.user?.userId;
     if (!userId) throw new ApiError('UNAUTHORIZED', 'Unauthorized');
 
-    const data: any = { ...body };
-    if (body.deadline !== undefined) data.deadline = body.deadline === null ? null : new Date(body.deadline);
-    if (body.actualStart !== undefined) {
-      data.actualStart = body.actualStart === null ? null : new Date(body.actualStart);
-    }
+    const { deadline: rawDeadline, actualStart: rawActualStart, ...rest } = body;
+    const data = {
+      ...rest,
+      ...(rawDeadline !== undefined ? { deadline: rawDeadline === null ? null : new Date(rawDeadline) } : {}),
+      ...(rawActualStart !== undefined ? { actualStart: rawActualStart === null ? null : new Date(rawActualStart) } : {}),
+    };
 
-    const res = await this.tasks.update(userId, id, data as any);
+    const res = await this.tasks.update(userId, id, data);
     if (res.count === 0) throw new ApiError('NOT_FOUND', 'Task not found');
 
     const updated = await this.tasks.getById(userId, id);

@@ -75,12 +75,12 @@ export class AuthService {
     const stored = await this.prisma.refreshToken.findFirst({ where: { tokenHash } });
 
     if (!stored || stored.expiresAt < new Date()) {
-      // Token not in DB or already expired — could be replay attack; revoke all tokens for this user
+      // Токен отсутствует или истёк — возможная атака повторного воспроизведения; отзываем все токены пользователя
       if (stored) await this.prisma.refreshToken.deleteMany({ where: { userId: payload.sub } });
       throw new ApiError('UNAUTHORIZED', 'Invalid refresh token');
     }
 
-    // Rotate: delete consumed token, issue new pair
+    // Ротация: удаляем использованный токен и выдаём новую пару
     await this.prisma.refreshToken.delete({ where: { id: stored.id } });
     return this.issueTokens({ userId: payload.sub, email: payload.email });
   }
@@ -93,7 +93,7 @@ export class AuthService {
 
   async requestPasswordReset(input: { email: string }): Promise<{ success: true }> {
     const user = await this.users.findByEmail(input.email);
-    // Always return success to avoid user enumeration
+    // Всегда возвращаем успех — иначе перебором можно узнать зарегистрированные email
     if (!user) return { success: true };
 
     const rawToken = crypto.randomBytes(32).toString('hex');
@@ -229,7 +229,7 @@ export class AuthService {
     userId: string;
     email: string;
   }, prisma: PrismaService | Prisma.TransactionClient = this.prisma): Promise<{ accessToken: string; refreshToken: string }> {
-    const accessToken = await this.jwt.signAsync({ sub: input.userId, email: input.email } as any);
+    const accessToken = await this.jwt.signAsync({ sub: input.userId, email: input.email });
 
     const refreshSecret = this.config.get<string>('JWT_REFRESH_SECRET') ?? 'dev_refresh_secret';
     const refreshExpiresIn = this.config.get<string>('JWT_REFRESH_EXPIRES_IN') ?? '30d';

@@ -51,7 +51,7 @@ export function AppShell({ children }: PropsWithChildren) {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    // Migrate users who completed the old wizard (stored under a different key)
+    // Миграция: старые пользователи хранили флаг онбординга под другим ключом
     if (localStorage.getItem('lineup_onboarding_done')) {
       AuthStore.setOnboarded();
       localStorage.removeItem('lineup_onboarding_done');

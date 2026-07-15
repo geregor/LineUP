@@ -77,7 +77,7 @@ export class NotificationsService {
     }
 
     if (!options.bypassThrottle) {
-      // Server-side throttle: skip if same type sent in last 3 hours
+      // Ограничитель частоты: пропускаем если такой тип уведомления уже отправлялся за последние 3 часа
       const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
       const recent = await this.prisma.notificationLog.findFirst({
         where: {
@@ -109,7 +109,7 @@ export class NotificationsService {
         ).then(() => ({ id: sub.id, ok: true }))
          .catch(async (err: any) => {
            if (err.statusCode === 410) {
-             await this.prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => {});
+             await this.prisma.pushSubscription.delete({ where: { id: sub.id } }).catch((e) => this.logger.warn(`[Push] Failed to delete stale subscription ${sub.id}: ${String(e)}`));
            }
            return { id: sub.id, ok: false };
          }),

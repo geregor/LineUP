@@ -84,12 +84,15 @@ export class HttpClient {
 
     if (!HttpClient.refreshPromise) {
       HttpClient.refreshPromise = (async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10_000);
         try {
           const response = await fetch(`${config.apiBaseUrl}/auth/refresh`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ refreshToken }),
             cache: 'no-store',
+            signal: controller.signal,
           });
 
           if (!response.ok) {
@@ -106,6 +109,7 @@ export class HttpClient {
           AuthStore.clear();
           return null;
         } finally {
+          clearTimeout(timeoutId);
           HttpClient.refreshPromise = null;
         }
       })();

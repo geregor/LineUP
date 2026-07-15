@@ -15,7 +15,7 @@ export function toUserResponse(user: User) {
 }
 
 function formatTime(d: Date): string {
-  // Prisma returns Date for TIME columns; we serialize as HH:mm:ss
+  // Prisma возвращает Date для колонок TIME — сериализуем как HH:mm:ss
   const hh = String(d.getUTCHours()).padStart(2, '0');
   const mm = String(d.getUTCMinutes()).padStart(2, '0');
   const ss = String(d.getUTCSeconds()).padStart(2, '0');

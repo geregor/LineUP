@@ -42,7 +42,7 @@ export default function PwaRegister() {
           auth: json.keys.auth,
         });
       } catch {
-        // Push subscription is optional — ignore errors
+        // Push-подписка необязательна — ошибки игнорируем
       }
     }).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

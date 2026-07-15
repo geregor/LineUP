@@ -832,6 +832,7 @@ export default function PlannerPage() {
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const timelineGridRef = useRef<HTMLDivElement | null>(null);
   const conflictPanelRef = useRef<HTMLDivElement | null>(null);
+  const scheduleLoadVersionRef = useRef(0);
   const centeredTimelineDayRef = useRef<string | null>(null);
   const dragStateRef = useRef<TimelineDragState | null>(null);
   const dragPreviewRef = useRef<Record<string, TimelinePreview>>({});
@@ -847,8 +848,10 @@ export default function PlannerPage() {
     if (!fromDate || !toDate) return;
     const fromIso = new Date(`${fromDate}T00:00:00`).toISOString();
     const toIso = new Date(`${toDate}T23:59:59`).toISOString();
+    const version = ++scheduleLoadVersionRef.current;
     setSyncing(true);
     const range = await scheduleUseCase.getWeek(fromIso, toIso);
+    if (scheduleLoadVersionRef.current !== version) return;
     setScheduleEntries(range.entries);
     setSyncing(false);
   }
@@ -888,8 +891,9 @@ export default function PlannerPage() {
   }, []);
 
   useEffect(() => {
-    const now = new Date();
-    const start = new Date(now);
+    const dateParam = searchParams.get('date');
+    const anchor = dateParam ? new Date(`${dateParam}T12:00:00`) : new Date();
+    const start = new Date(anchor);
     start.setHours(0, 0, 0, 0);
     const end = new Date(start);
     end.setDate(end.getDate() + 6);
@@ -902,7 +906,7 @@ export default function PlannerPage() {
     if (typeof window !== 'undefined' && window.innerWidth < 640) {
       setViewMode('agenda');
     }
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!authorized || !planFrom || !planTo) return;
@@ -1569,6 +1573,15 @@ export default function PlannerPage() {
     return () => window.clearTimeout(handle);
   }, [conflictTasks.length, initialLoading, searchParams]);
 
+  useEffect(() => {
+    const blockParam = searchParams.get('newBlock');
+    if (!blockParam || initialLoading) return;
+    resetTimeBlockForm();
+    setBlockType(blockParam);
+    setFormType('timeBlock');
+    setShowForm(true);
+  }, [initialLoading, searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const taskPreferredStartDisabledTimes = useMemo(() => {
     const dateValue = toDateInputValue(taskPreferredStart);
     return calculateDisabledTaskStartTimes(blocks, dateValue, taskDuration);
@@ -1692,7 +1705,7 @@ export default function PlannerPage() {
     [dragPreview, timelineEvents],
   );
 
-  // Scroll-based virtualization: only render events visible in the timeline viewport
+  // Виртуализация по скроллу: рендерим только события в видимой области таймлайна
   const [visibleMinutes, setVisibleMinutes] = useState({ start: 0, end: 1440 });
 
   const updateVisibleMinutes = useCallback(() => {

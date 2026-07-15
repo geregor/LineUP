@@ -4,17 +4,23 @@ import { randomUUID } from 'crypto';
 import { ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { ScheduleService } from '../schedule/schedule.service';
-
-type Interval = { start: Date; end: Date };
+import {
+  Interval,
+  SLOT_MINUTES,
+  WorkHours,
+  buildWorkHourWindows,
+  ceilToSlot,
+  clipToRange,
+  extractRuleValue,
+  normalizeIntervals,
+  resolveWorkHours,
+  roundUpToSlot,
+  subtractIntervals,
+  sumIntervals,
+  toByDay,
+} from '../common/interval-utils';
 
 type ExpandedBlock = { id: string; title: string; type: TimeBlockType; availabilityMode: TimeBlockAvailabilityMode; start: Date; end: Date };
-type WorkHours = {
-  startHour: number;
-  startMinute: number;
-  endHour: number;
-  endMinute: number;
-  timezone: string;
-};
 type ScheduledTaskEntry = {
   id: string;
   taskId: string;
@@ -73,8 +79,6 @@ type RecommendationDraft = {
   impact: RecommendationImpact;
   actionPayload: RecommendationPayload;
 };
-
-const SLOT_MINUTES = 15;
 
 @Injectable()
 export class RecommendationsService {
@@ -158,7 +162,7 @@ export class RecommendationsService {
     }));
 
     const expandedBlocks = this.expandBlocks(timeBlocks, from, to);
-    const workHours = this.resolveWorkHours(user);
+    const workHours = resolveWorkHours(user);
     const scheduledTaskEntries = entries
       .filter((entry) => entry.entryType === EntryType.task && entry.task)
       .map<ScheduledTaskEntry>((entry) => ({
@@ -175,6 +179,7 @@ export class RecommendationsService {
       }));
 
     const summaryBefore = this.buildSummary(entries, expandedBlocks, activeTasks, from, to);
+    const MAX_RECOMMENDATIONS = 8;
     const drafts = [
       ...this.buildDeadlineApproachingRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, workHours, from, to, summaryBefore),
       ...this.buildUnscheduledHighPriorityRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, workHours, from, to, summaryBefore),
@@ -185,7 +190,7 @@ export class RecommendationsService {
       ...this.buildMoveTaskRecommendations(scheduledTaskEntries, entries, expandedBlocks, workHours, activeTasks, from, to, summaryBefore),
       ...this.buildBufferRecommendations(scheduledTaskEntries, entries, expandedBlocks, workHours, activeTasks, from, to, summaryBefore),
       ...this.buildUnscheduledRecommendations(activeTasks, scheduledTaskEntries, entries, expandedBlocks, workHours, from, to, summaryBefore),
-    ].sort((left, right) => right.priority - left.priority).slice(0, 8);
+    ].sort((left, right) => right.priority - left.priority).slice(0, MAX_RECOMMENDATIONS);
 
     const created = await this.prisma.$transaction(
       drafts.map((item) =>
@@ -220,9 +225,15 @@ export class RecommendationsService {
     const payload = (recommendation.actionPayload ?? {}) as Prisma.JsonObject;
     const mutations = Array.isArray(payload.mutations) ? (payload.mutations as unknown as ActionMutation[]) : [];
 
-    // Informational recommendations (no mutations) — just acknowledge them
     if (mutations.length === 0) {
-      await this.prisma.recommendation.update({ where: { id: recommendation.id }, data: { status: true, appliedAt: new Date() } });
+      if (recommendation.type === RecommendationType.split_task && recommendation.task) {
+        await this.prisma.$transaction([
+          this.prisma.task.update({ where: { id: recommendation.task.id }, data: { isSplitAllowed: true } }),
+          this.prisma.recommendation.update({ where: { id: recommendation.id }, data: { status: true, appliedAt: new Date() } }),
+        ]);
+      } else {
+        await this.prisma.recommendation.update({ where: { id: recommendation.id }, data: { status: true, appliedAt: new Date() } });
+      }
       const refreshed = await this.prisma.recommendation.findFirst({ where: { id: recommendationId, userId }, include: { task: true } });
       const taskMap = new Map(refreshed?.task ? [[refreshed.task.id, refreshed.task]] : []);
       return { recommendation: this.toResponse(refreshed!, taskMap), appliedMutations: 0, rollbackSnapshotId: null };
@@ -520,8 +531,8 @@ export class RecommendationsService {
   ): RecommendationDraft[] {
     const FREE_SLOT_MINUTES = 120;
     const availability = this.buildAvailabilityWindows(expandedBlocks, workHours, from, to);
-    const taskIntervals = this.normalizeIntervals(scheduledTaskEntries.map((e) => ({ start: e.startTime, end: e.endTime })));
-    const freeIntervals = this.subtractIntervals(availability, taskIntervals)
+    const taskIntervals = normalizeIntervals(scheduledTaskEntries.map((e) => ({ start: e.startTime, end: e.endTime })));
+    const freeIntervals = subtractIntervals(availability, taskIntervals)
       .filter((interval) => (interval.end.getTime() - interval.start.getTime()) / 60000 >= FREE_SLOT_MINUTES)
       .sort((a, b) => (b.end.getTime() - b.start.getTime()) - (a.end.getTime() - a.start.getTime()));
 
@@ -780,10 +791,10 @@ export class RecommendationsService {
     const otherTaskIntervals = scheduledTaskEntries.filter((entry) => entry.id !== task.id).map((entry) => ({ start: entry.startTime, end: entry.endTime }));
     const earliestStart = task.actualStart && task.actualStart > rangeStart ? task.actualStart : rangeStart;
     const latestFinish = task.deadline && task.deadline < rangeEnd ? task.deadline : rangeEnd;
-    const taskDuration = this.ceilToSlot(task.durationMin);
+    const taskDuration = ceilToSlot(task.durationMin);
 
     for (const window of availability) {
-      let cursor = this.roundUpToSlot(window.start > earliestStart ? window.start : earliestStart);
+      let cursor = roundUpToSlot(window.start > earliestStart ? window.start : earliestStart);
       const windowEnd = latestFinish < window.end ? latestFinish : window.end;
       while (cursor.getTime() + taskDuration * 60000 <= windowEnd.getTime()) {
         const candidateEnd = new Date(cursor.getTime() + taskDuration * 60000);
@@ -809,11 +820,11 @@ export class RecommendationsService {
     const availability = this.buildAvailabilityWindows(expandedBlocks, workHours, from, to);
     const earliestStart = task.actualStart && task.actualStart > from ? task.actualStart : from;
     const latestFinish = task.deadline && task.deadline < to ? task.deadline : to;
-    const taskDuration = this.ceilToSlot(task.durationMin);
-    const busyIntervals = this.normalizeIntervals(scheduledTaskEntries.map((entry) => ({ start: entry.startTime, end: entry.endTime })));
+    const taskDuration = ceilToSlot(task.durationMin);
+    const busyIntervals = normalizeIntervals(scheduledTaskEntries.map((entry) => ({ start: entry.startTime, end: entry.endTime })));
 
     for (const window of availability) {
-      let cursor = this.roundUpToSlot(window.start > earliestStart ? window.start : earliestStart);
+      let cursor = roundUpToSlot(window.start > earliestStart ? window.start : earliestStart);
       const windowEnd = latestFinish < window.end ? latestFinish : window.end;
       while (cursor.getTime() + taskDuration * 60000 <= windowEnd.getTime()) {
         const candidateEnd = new Date(cursor.getTime() + taskDuration * 60000);
@@ -828,129 +839,29 @@ export class RecommendationsService {
 
   private buildAvailabilityWindows(blocks: ExpandedBlock[], workHours: WorkHours | null, from: Date, to: Date) {
     const baseWindows = workHours
-      ? this.buildWorkHourWindows(from, to, workHours)
+      ? buildWorkHourWindows(from, to, workHours)
       : [{ start: from, end: to }];
-    const busyBlocks = this.normalizeIntervals(blocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.end >= from && block.start <= to).map((block) => ({ start: block.start < from ? from : block.start, end: block.end > to ? to : block.end })));
-    return this.subtractIntervals(this.normalizeIntervals(baseWindows), busyBlocks);
+    const busyBlocks = normalizeIntervals(blocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.end >= from && block.start <= to).map((block) => ({ start: block.start < from ? from : block.start, end: block.end > to ? to : block.end })));
+    return subtractIntervals(normalizeIntervals(baseWindows), busyBlocks);
   }
 
   private getAvailabilityMode(block: { availabilityMode?: TimeBlockAvailabilityMode | null }) {
     return block.availabilityMode ?? TimeBlockAvailabilityMode.visual_only;
   }
 
-  private resolveWorkHours(user: { timezone: string | null; preferredDayStart: Date | null; preferredDayEnd: Date | null } | null): WorkHours | null {
-    if (!user?.preferredDayStart || !user.preferredDayEnd) return null;
-
-    const startHour = user.preferredDayStart.getUTCHours();
-    const startMinute = user.preferredDayStart.getUTCMinutes();
-    const endHour = user.preferredDayEnd.getUTCHours();
-    const endMinute = user.preferredDayEnd.getUTCMinutes();
-    const startTotal = startHour * 60 + startMinute;
-    const endTotal = endHour * 60 + endMinute;
-
-    if (endTotal <= startTotal) return null;
-
-    return {
-      startHour,
-      startMinute,
-      endHour,
-      endMinute,
-      timezone: user.timezone || 'UTC',
-    };
-  }
-
-  private buildWorkHourWindows(from: Date, to: Date, workHours: WorkHours): Interval[] {
-    const windows: Interval[] = [];
-    let cursor = this.getZonedDateParts(from, workHours.timezone);
-    const endKey = this.zonedDateKey(this.getZonedDateParts(to, workHours.timezone));
-
-    while (this.zonedDateKey(cursor) <= endKey) {
-      const start = this.zonedTimeToUtc(cursor.year, cursor.month, cursor.day, workHours.startHour, workHours.startMinute, workHours.timezone);
-      const end = this.zonedTimeToUtc(cursor.year, cursor.month, cursor.day, workHours.endHour, workHours.endMinute, workHours.timezone);
-      const clipped = this.clipToRange(start, end, from, to);
-      if (clipped) windows.push(clipped);
-      cursor = this.addUtcCalendarDay(cursor);
-    }
-
-    return this.normalizeIntervals(windows);
-  }
-
-  private getZonedDateParts(date: Date, timeZone: string) {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(date);
-
-    return {
-      year: Number(parts.find((part) => part.type === 'year')?.value),
-      month: Number(parts.find((part) => part.type === 'month')?.value),
-      day: Number(parts.find((part) => part.type === 'day')?.value),
-    };
-  }
-
-  private getZonedDateTimeParts(date: Date, timeZone: string) {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(date);
-
-    return {
-      year: Number(parts.find((part) => part.type === 'year')?.value),
-      month: Number(parts.find((part) => part.type === 'month')?.value),
-      day: Number(parts.find((part) => part.type === 'day')?.value),
-      hour: Number(parts.find((part) => part.type === 'hour')?.value),
-      minute: Number(parts.find((part) => part.type === 'minute')?.value),
-      second: Number(parts.find((part) => part.type === 'second')?.value),
-    };
-  }
-
-  private zonedTimeToUtc(year: number, month: number, day: number, hour: number, minute: number, timeZone: string) {
-    const desiredUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-    let guess = new Date(desiredUtc);
-
-    for (let i = 0; i < 2; i++) {
-      const actual = this.getZonedDateTimeParts(guess, timeZone);
-      const actualUtc = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second, 0);
-      guess = new Date(guess.getTime() + (desiredUtc - actualUtc));
-    }
-
-    return guess;
-  }
-
-  private zonedDateKey(parts: { year: number; month: number; day: number }) {
-    return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
-  }
-
-  private addUtcCalendarDay(parts: { year: number; month: number; day: number }) {
-    const next = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1, 12, 0, 0, 0));
-    return {
-      year: next.getUTCFullYear(),
-      month: next.getUTCMonth() + 1,
-      day: next.getUTCDate(),
-    };
-  }
-
   private buildSummary(entries: Array<{ id: string; taskId: string | null; entryType: EntryType; startTime: Date; endTime: Date }>, expandedBlocks: ExpandedBlock[], tasks: ActiveTask[], from: Date, to: Date) {
     const totalMinutes = Math.max(0, Math.round((to.getTime() - from.getTime()) / 60000));
-    const sleepMinutes = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => ({ start: block.start, end: block.end }))));
-    const occupiedMinutes = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep).map((block) => ({ start: block.start, end: block.end }))));
-    const taskMinutes = this.sumIntervals(this.normalizeIntervals(entries.filter((entry) => entry.entryType === EntryType.task).map((entry) => ({ start: entry.startTime, end: entry.endTime }))));
+    const sleepMinutes = sumIntervals(normalizeIntervals(expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => ({ start: block.start, end: block.end }))));
+    const occupiedMinutes = sumIntervals(normalizeIntervals(expandedBlocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep).map((block) => ({ start: block.start, end: block.end }))));
+    const taskMinutes = sumIntervals(normalizeIntervals(entries.filter((entry) => entry.entryType === EntryType.task).map((entry) => ({ start: entry.startTime, end: entry.endTime }))));
     const days = new Map<string, { date: string; loadIndex: number; freeMinutes: number; taskMinutes: number }>();
 
     for (const dayKey of this.listDayKeysBetween(from, to)) {
       const dayStart = new Date(`${dayKey}T00:00:00`);
       const dayEnd = new Date(`${dayKey}T23:59:59.999`);
-      const daySleep = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
-      const dayOccupied = this.sumIntervals(this.normalizeIntervals(expandedBlocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep).map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
-      const dayTasks = this.sumIntervals(this.normalizeIntervals(entries.filter((entry) => entry.entryType === EntryType.task).map((entry) => this.clipToRange(entry.startTime, entry.endTime, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
+      const daySleep = sumIntervals(normalizeIntervals(expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
+      const dayOccupied = sumIntervals(normalizeIntervals(expandedBlocks.filter((block) => this.getAvailabilityMode(block) === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep).map((block) => clipToRange(block.start, block.end, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
+      const dayTasks = sumIntervals(normalizeIntervals(entries.filter((entry) => entry.entryType === EntryType.task).map((entry) => clipToRange(entry.startTime, entry.endTime, dayStart, dayEnd)).filter((interval): interval is Interval => !!interval)));
       const dayTotal = 24 * 60;
       const loadIndex = Number((((daySleep + dayOccupied + dayTasks) / dayTotal) * 100).toFixed(2));
       days.set(dayKey, { date: dayKey, loadIndex, freeMinutes: Math.max(0, dayTotal - daySleep - dayOccupied - dayTasks), taskMinutes: dayTasks });
@@ -1011,6 +922,7 @@ export class RecommendationsService {
         freeMinutesBefore: Number(impact.freeMinutesBefore ?? 0),
         freeMinutesAfter: Number(impact.freeMinutesAfter ?? 0),
       },
+      taskId: recommendation.taskId ?? null,
       affectedTasks,
     };
   }
@@ -1037,8 +949,8 @@ export class RecommendationsService {
     if (!repeatRule) return endTime >= from && startTime <= to ? [{ start: startTime, end: endTime }] : [];
 
     const durationMs = endTime.getTime() - startTime.getTime();
-    const freq = this.extractRuleValue(repeatRule, 'FREQ');
-    const byDay = this.extractRuleValue(repeatRule, 'BYDAY');
+    const freq = extractRuleValue(repeatRule, 'FREQ');
+    const byDay = extractRuleValue(repeatRule, 'BYDAY');
     const occurrences: Interval[] = [];
 
     if (freq === 'DAILY') {
@@ -1056,8 +968,8 @@ export class RecommendationsService {
       const cursor = new Date(from);
       cursor.setHours(startTime.getHours(), startTime.getMinutes(), startTime.getSeconds(), startTime.getMilliseconds());
       while (cursor <= to) {
-        const weekday = this.toByDay(cursor);
-        if (allowedDays.size === 0 ? weekday === this.toByDay(startTime) : allowedDays.has(weekday)) {
+        const weekday = toByDay(cursor);
+        if (allowedDays.size === 0 ? weekday === toByDay(startTime) : allowedDays.has(weekday)) {
           const occurrenceEnd = new Date(cursor.getTime() + durationMs);
           if (occurrenceEnd >= from && cursor <= to) occurrences.push({ start: new Date(cursor), end: occurrenceEnd });
         }
@@ -1067,56 +979,6 @@ export class RecommendationsService {
     }
 
     return endTime >= from && startTime <= to ? [{ start: startTime, end: endTime }] : [];
-  }
-
-  private extractRuleValue(rule: string, key: string) {
-    const match = rule.split(';').find((part) => part.startsWith(`${key}=`));
-    return match ? match.slice(key.length + 1) : null;
-  }
-
-  private toByDay(date: Date) {
-    return ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][date.getDay()];
-  }
-
-  private normalizeIntervals(intervals: Interval[]) {
-    const sorted = [...intervals].filter((interval) => interval.start < interval.end).sort((left, right) => left.start.getTime() - right.start.getTime());
-    if (sorted.length === 0) return [];
-    const merged: Interval[] = [sorted[0]];
-    for (const interval of sorted.slice(1)) {
-      const last = merged[merged.length - 1];
-      if (interval.start <= last.end) {
-        if (interval.end > last.end) last.end = interval.end;
-      } else {
-        merged.push({ start: interval.start, end: interval.end });
-      }
-    }
-    return merged;
-  }
-
-  private subtractIntervals(base: Interval[], occupied: Interval[]) {
-    let result = [...base];
-    for (const busy of occupied) {
-      const next: Interval[] = [];
-      for (const interval of result) {
-        if (busy.end <= interval.start || busy.start >= interval.end) {
-          next.push(interval);
-          continue;
-        }
-        if (busy.start > interval.start) next.push({ start: interval.start, end: busy.start });
-        if (busy.end < interval.end) next.push({ start: busy.end, end: interval.end });
-      }
-      result = next;
-    }
-    return result.filter((interval) => interval.start < interval.end);
-  }
-
-  private clipToRange(start: Date, end: Date, rangeStart: Date, rangeEnd: Date) {
-    if (end <= rangeStart || start >= rangeEnd) return null;
-    return { start: start < rangeStart ? rangeStart : start, end: end > rangeEnd ? rangeEnd : end };
-  }
-
-  private sumIntervals(intervals: Interval[]) {
-    return intervals.reduce((sum, interval) => sum + Math.round((interval.end.getTime() - interval.start.getTime()) / 60000), 0);
   }
 
   private listDayKeysBetween(from: Date, to: Date) {
@@ -1137,19 +999,6 @@ export class RecommendationsService {
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
-  }
-
-  private roundUpToSlot(date: Date) {
-    const rounded = new Date(date);
-    rounded.setSeconds(0, 0);
-    const minutes = rounded.getMinutes();
-    const mod = minutes % SLOT_MINUTES;
-    if (mod !== 0) rounded.setMinutes(minutes + (SLOT_MINUTES - mod));
-    return rounded;
-  }
-
-  private ceilToSlot(minutes: number) {
-    return Math.max(SLOT_MINUTES, Math.ceil(minutes / SLOT_MINUTES) * SLOT_MINUTES);
   }
 
   private formatHumanDay(dayKey: string) {

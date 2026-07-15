@@ -268,6 +268,7 @@ export type Recommendation = {
   status: boolean;
   createdAt: string;
   appliedAt: string | null;
+  taskId: string | null;
   impact: RecommendationImpact;
   affectedTasks: RecommendationTaskPreview[];
 };

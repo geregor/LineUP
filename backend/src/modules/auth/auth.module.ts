@@ -21,7 +21,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
       useFactory: (config: ConfigService) => ({
         secret: config.get<string>('JWT_ACCESS_SECRET') ?? 'dev_access_secret',
         signOptions: {
-          // Nest JWT types expect `ms` StringValue; env is a string.
+          // expiresIn ожидает StringValue из ms, а env возвращает string — приводим через any
           expiresIn: (config.get<string>('JWT_ACCESS_EXPIRES_IN') ?? '15m') as any,
         },
       }),

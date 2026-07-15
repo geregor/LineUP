@@ -218,7 +218,7 @@ function MobileDashboard({
   const currentTimeBlock = currentState?.entry.timeBlockId ? timeBlockById.get(currentState.entry.timeBlockId) : null;
   const activeRecommendations = recommendations.filter((r) => !r.status).slice(0, 2);
 
-  // Approximate free minutes today: 8h workday minus busy entries
+  // Приближённый расчёт свободного времени: 8-часовой рабочий день минус занятые записи
   const busyMin = todayEntries.reduce((sum, e) => {
     const diff = (new Date(e.endTime).getTime() - new Date(e.startTime).getTime()) / 60000;
     return sum + diff;
@@ -640,7 +640,7 @@ export default function DashboardPage() {
   const freeMin = analytics?.freeMinutes ?? 0;
   const dayLoads = analytics?.days ?? [];
 
-  // shared props for mobile dashboard
+  // Общие пропсы для мобильного дашборда
   const mobileDashboardProps = {
     weekDays,
     todayIdx,

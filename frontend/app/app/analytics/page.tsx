@@ -358,7 +358,6 @@ export default function AnalyticsPage() {
   const [doughnutHovered, setDoughnutHovered] = useState<{ label: string; minutes: number } | null>(null);
   const [lastPlanningImpact, setLastPlanningImpact] = useState<StoredPlanningImpact | null>(null);
 
-  // Enhanced analytics
   const [activePeriod, setActivePeriod] = useState(30);
 const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
   const [distData, setDistData] = useState<DistributionItem[] | null>(null);
@@ -394,7 +393,7 @@ const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
     }
   }, []);
 
-  // Load single-week analytics
+  // Загрузка аналитики за выбранный период
   useEffect(() => {
     if (!authorized || !fromDate || !toDate) return;
     setLoading(true);
@@ -406,7 +405,7 @@ const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
       .finally(() => setLoading(false));
   }, [authorized, fromDate, toDate, useCase]);
 
-  // Load 4-week trend data
+  // Загрузка трендовых данных за 4 недели
   useEffect(() => {
     if (!authorized || preset !== '4weeks') {
       if (preset !== '4weeks') setTrendWeeks(null);
@@ -423,7 +422,7 @@ const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
       .finally(() => setTrendLoading(false));
   }, [authorized, preset, useCase]);
 
-  // Load tag stats
+  // Загрузка статистики по тегам
   useEffect(() => {
     if (!authorized) return;
     setTagStatsLoading(true);
@@ -433,7 +432,7 @@ const [heatmapData, setHeatmapData] = useState<HeatmapCell[] | null>(null);
       .finally(() => setTagStatsLoading(false));
   }, [authorized, analyticsApi]);
 
-  // Load enhanced analytics (heatmap, distribution)
+  // Загрузка тепловой карты и распределения по типам
   useEffect(() => {
     if (!authorized) return;
     setEnhancedLoading(true);

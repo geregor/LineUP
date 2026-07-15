@@ -388,7 +388,7 @@ export default function TasksPage() {
       setTasks((prev) => [...prev, ...res.items]);
       setNextCursor(res.nextCursor);
     } catch {
-      // ignore, user can retry
+      // Ошибка не критична — пользователь может повторить загрузку
     } finally {
       setLoadingMore(false);
     }

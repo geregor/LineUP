@@ -1,11 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { EntryType, TaskStatus, TimeBlockAvailabilityMode, TimeBlockType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-
-type Interval = {
-  start: Date;
-  end: Date;
-};
+import { Interval, clipToRange, extractRuleValue, normalizeIntervals, sumIntervals, toByDay } from '../common/interval-utils';
 
 type ExpandedBlock = {
   type: TimeBlockType;
@@ -43,28 +39,28 @@ export class AnalyticsService {
     const expandedBlocks = this.expandBlocks(timeBlocks, from, to);
     const totalMinutes = Math.max(0, Math.round((to.getTime() - from.getTime()) / 60000));
 
-    const sleepMinutes = this.sumIntervals(
-      this.normalizeIntervals(
+    const sleepMinutes = sumIntervals(
+      normalizeIntervals(
         expandedBlocks.filter((block) => block.type === TimeBlockType.sleep).map((block) => ({ start: block.start, end: block.end })),
       ),
     );
 
-    const occupiedMinutes = this.sumIntervals(
-      this.normalizeIntervals(
+    const occupiedMinutes = sumIntervals(
+      normalizeIntervals(
         expandedBlocks
           .filter((block) => block.availabilityMode === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep)
           .map((block) => ({ start: block.start, end: block.end })),
       ),
     );
 
-    const personalWindowMinutes = this.sumIntervals(
-      this.normalizeIntervals(
+    const personalWindowMinutes = sumIntervals(
+      normalizeIntervals(
         expandedBlocks.filter((block) => block.type === TimeBlockType.personal).map((block) => ({ start: block.start, end: block.end })),
       ),
     );
 
-    const taskMinutes = this.sumIntervals(
-      this.normalizeIntervals(
+    const taskMinutes = sumIntervals(
+      normalizeIntervals(
         scheduleEntries
           .filter((entry) => entry.entryType === EntryType.task)
           .map((entry) => ({
@@ -80,43 +76,43 @@ export class AnalyticsService {
 
     const dayKeys = this.listDayKeysBetween(from, to, tzOffsetMin);
     const days = dayKeys.map((dayKey) => {
-      // Build day boundaries in UTC that correspond to local midnight/end-of-day
+      // Границы дня в UTC с учётом таймзоны пользователя (полночь и конец суток по местному времени)
       const [y, m, d] = dayKey.split('-').map(Number);
       const dayStart = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0) - tzOffsetMin * 60_000);
       const dayEnd = new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999) - tzOffsetMin * 60_000);
 
-      const daySleep = this.sumIntervals(
-        this.normalizeIntervals(
+      const daySleep = sumIntervals(
+        normalizeIntervals(
           expandedBlocks
             .filter((block) => block.type === TimeBlockType.sleep)
-            .map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd))
+            .map((block) => clipToRange(block.start, block.end, dayStart, dayEnd))
             .filter((interval): interval is Interval => !!interval),
         ),
       );
 
-      const dayOccupied = this.sumIntervals(
-        this.normalizeIntervals(
+      const dayOccupied = sumIntervals(
+        normalizeIntervals(
           expandedBlocks
             .filter((block) => block.availabilityMode === TimeBlockAvailabilityMode.blocks_time && block.type !== TimeBlockType.sleep)
-            .map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd))
+            .map((block) => clipToRange(block.start, block.end, dayStart, dayEnd))
             .filter((interval): interval is Interval => !!interval),
         ),
       );
 
-      const dayPersonal = this.sumIntervals(
-        this.normalizeIntervals(
+      const dayPersonal = sumIntervals(
+        normalizeIntervals(
           expandedBlocks
             .filter((block) => block.type === TimeBlockType.personal)
-            .map((block) => this.clipToRange(block.start, block.end, dayStart, dayEnd))
+            .map((block) => clipToRange(block.start, block.end, dayStart, dayEnd))
             .filter((interval): interval is Interval => !!interval),
         ),
       );
 
-      const dayTasks = this.sumIntervals(
-        this.normalizeIntervals(
+      const dayTasks = sumIntervals(
+        normalizeIntervals(
           scheduleEntries
             .filter((entry) => entry.entryType === EntryType.task)
-            .map((entry) => this.clipToRange(entry.startTime, entry.endTime, dayStart, dayEnd))
+            .map((entry) => clipToRange(entry.startTime, entry.endTime, dayStart, dayEnd))
             .filter((interval): interval is Interval => !!interval),
         ),
       );
@@ -170,7 +166,7 @@ export class AnalyticsService {
       select: { startTime: true, endTime: true },
     });
 
-    // weekday → count of occurrences in range (for averaging)
+    // Счётчик вхождений каждого дня недели в диапазон — нужен для усреднения минут
     const weekdayCounts = new Array(7).fill(0);
     const cursor = new Date(from);
     cursor.setUTCHours(0, 0, 0, 0);
@@ -299,7 +295,7 @@ export class AnalyticsService {
     const periods: { start: Date; end: Date; label: string }[] = [];
     const cur = new Date(from);
     cur.setHours(0, 0, 0, 0);
-    // align to Monday
+    // Сдвигаем курсор на понедельник текущей недели
     const dayOfWeek = cur.getDay();
     const diff = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
     cur.setDate(cur.getDate() + diff);
@@ -316,7 +312,7 @@ export class AnalyticsService {
   }
 
   private listDayKeysBetween(from: Date, to: Date, tzOffsetMin: number = 0) {
-    // Shift dates into "local time space" using UTC arithmetic, so toISOString gives local YYYY-MM-DD
+    // Сдвигаем даты в "локальное UTC-пространство" — тогда toISOString отдаст нужный YYYY-MM-DD
     const toLocalUtc = (d: Date) => new Date(d.getTime() + tzOffsetMin * 60_000);
 
     const cursor = toLocalUtc(new Date(from));
@@ -331,14 +327,6 @@ export class AnalyticsService {
     }
 
     return result;
-  }
-
-  private clipToRange(start: Date, end: Date, rangeStart: Date, rangeEnd: Date) {
-    if (end <= rangeStart || start >= rangeEnd) return null;
-    return {
-      start: start < rangeStart ? rangeStart : start,
-      end: end > rangeEnd ? rangeEnd : end,
-    };
   }
 
   private expandBlocks(
@@ -369,8 +357,8 @@ export class AnalyticsService {
     }
 
     const durationMs = endTime.getTime() - startTime.getTime();
-    const freq = this.extractRuleValue(repeatRule, 'FREQ');
-    const byDay = this.extractRuleValue(repeatRule, 'BYDAY');
+    const freq = extractRuleValue(repeatRule, 'FREQ');
+    const byDay = extractRuleValue(repeatRule, 'BYDAY');
     const occurrences: Interval[] = [];
 
     if (freq === 'DAILY') {
@@ -391,8 +379,8 @@ export class AnalyticsService {
       cursor.setHours(startTime.getHours(), startTime.getMinutes(), startTime.getSeconds(), startTime.getMilliseconds());
 
       while (cursor <= to) {
-        const weekday = this.toByDay(cursor);
-        if (allowedDays.size === 0 ? weekday === this.toByDay(startTime) : allowedDays.has(weekday)) {
+        const weekday = toByDay(cursor);
+        if (allowedDays.size === 0 ? weekday === toByDay(startTime) : allowedDays.has(weekday)) {
           const occurrenceEnd = new Date(cursor.getTime() + durationMs);
           if (occurrenceEnd >= from && cursor <= to) {
             occurrences.push({ start: new Date(cursor), end: occurrenceEnd });
@@ -404,42 +392,6 @@ export class AnalyticsService {
     }
 
     return endTime >= from && startTime <= to ? [{ start: startTime, end: endTime }] : [];
-  }
-
-  private extractRuleValue(rule: string, key: string) {
-    const match = rule.split(';').find((part) => part.startsWith(`${key}=`));
-    return match ? match.slice(key.length + 1) : null;
-  }
-
-  private toByDay(date: Date) {
-    const weekdays = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-    return weekdays[date.getDay()];
-  }
-
-  private normalizeIntervals(intervals: Interval[]) {
-    const sorted = [...intervals]
-      .filter((interval) => interval.start < interval.end)
-      .sort((left, right) => left.start.getTime() - right.start.getTime());
-
-    if (sorted.length === 0) return [];
-
-    const merged: Interval[] = [sorted[0]];
-    for (const interval of sorted.slice(1)) {
-      const last = merged[merged.length - 1];
-      if (interval.start <= last.end) {
-        if (interval.end > last.end) {
-          last.end = interval.end;
-        }
-      } else {
-        merged.push({ start: interval.start, end: interval.end });
-      }
-    }
-
-    return merged;
-  }
-
-  private sumIntervals(intervals: Interval[]) {
-    return intervals.reduce((sum, interval) => sum + Math.round((interval.end.getTime() - interval.start.getTime()) / 60000), 0);
   }
 
   async getTagStats(userId: string) {

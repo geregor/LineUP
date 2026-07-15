@@ -103,7 +103,7 @@ export class NotificationsScheduler {
   async checkNextWeekOverload() {
     this.logger.log('Running next-week overload check...');
 
-    // Next Monday (from Friday: +3 days)
+    // Вычисляем ближайший понедельник
     const now = new Date();
     const daysUntilMonday = ((8 - now.getDay()) % 7) || 7;
     const nextMonday = new Date(now);
@@ -126,7 +126,7 @@ export class NotificationsScheduler {
     nextMonday: Date,
     nextSunday: Date,
   ) {
-    // Dedup: skip if overload warning already sent for this upcoming week
+    // Пропускаем если предупреждение о перегрузке на эту неделю уже отправлялось
     const alreadySent = await this.prisma.notificationLog.findFirst({
       where: {
         userId: user.id,
@@ -147,7 +147,6 @@ export class NotificationsScheduler {
       select: { startTime: true, endTime: true },
     });
 
-    // Compute busy minutes per day
     const minutesByDay = new Map<string, number>();
     for (const entry of entries) {
       const dayKey = entry.startTime.toISOString().slice(0, 10);
@@ -187,6 +186,13 @@ export class NotificationsScheduler {
         where: { id: log.id },
         data: { status: NotificationStatus.sent, sentAt: new Date() },
       });
+
+      this.notifications.sendPushToUser(user.id, {
+        title: '⚠️ Перегруженная неделя',
+        body: `${overloadedDays.length} дн. с нагрузкой выше ${OVERLOAD_THRESHOLD}%`,
+        url: '/app/planner',
+        type: NotificationType.overload_warning,
+      }).catch((err) => this.logger.warn(`[Push] Overload push failed for user ${user.id}: ${String(err)}`));
     } catch (err) {
       await this.prisma.notificationLog.update({
         where: { id: log.id },
@@ -210,7 +216,7 @@ export class NotificationsScheduler {
 
     if (tasks.length === 0) return;
 
-    // Batch-load already-sent notifications to avoid N+1
+    // Пакетная загрузка отправленных уведомлений, чтобы избежать N+1 запросов
     const sentLogs = await this.prisma.notificationLog.findMany({
       where: {
         userId: user.id,
@@ -253,6 +259,14 @@ export class NotificationsScheduler {
           where: { id: log.id },
           data: { status: NotificationStatus.sent, sentAt: new Date() },
         });
+
+        // Push-уведомление (throttle 3ч по типу — пропустит только первое за окно)
+        this.notifications.sendPushToUser(user.id, {
+          title: `⏰ «${task.title}»`,
+          body: `Дедлайн через ${Math.round(hoursLeft)} ч.`,
+          url: '/app/tasks',
+          type: NotificationType.deadline_reminder,
+        }).catch((err) => this.logger.warn(`[Push] Deadline push failed for user ${user.id}: ${String(err)}`));
       } catch (err) {
         await this.prisma.notificationLog.update({
           where: { id: log.id },

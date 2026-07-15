@@ -43,7 +43,7 @@ const NAV_ITEMS = [
   },
 ];
 
-// ─── Notification type → icon/colour mapping ─────────────────────────────────
+// ─── Маппинг типов уведомлений на иконки и цвета ─────────────────────────────
 
 type NotifVariant = 'deadline' | 'success' | 'system' | 'rec';
 
@@ -232,7 +232,7 @@ export function Sidebar() {
         await new AuthApi(new HttpClient()).logout({ refreshToken });
       }
     } catch {
-      // Even if the network request fails, local session must be cleared.
+      // Даже при ошибке запроса локальная сессия должна быть очищена
     } finally {
       AuthStore.clear();
       AuthStore.clearOnboarded();

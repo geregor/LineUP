@@ -1,8 +1,21 @@
 import { Injectable } from '@nestjs/common';
-import { TimeBlockAvailabilityMode } from '@prisma/client';
+import { Prisma, TimeBlockAvailabilityMode, TimeBlockType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ApiError } from '../common/errors';
 import { ScheduleService } from '../schedule/schedule.service';
+
+type TimeBlockUpdateData = {
+  title?: string;
+  description?: string | null;
+  type?: TimeBlockType;
+  startTime?: Date;
+  endTime?: Date;
+  repeatRule?: string | null;
+  isFixed?: boolean;
+  isActive?: boolean;
+  availabilityMode?: TimeBlockAvailabilityMode;
+  color?: string | null;
+};
 
 @Injectable()
 export class TimeBlocksService {
@@ -41,7 +54,7 @@ export class TimeBlocksService {
   }
 
   list(userId: string, input: { from?: Date; to?: Date; isActive?: boolean }) {
-    const where: any = { userId };
+    const where: Prisma.TimeBlockWhereInput = { userId };
     if (input.isActive !== undefined) where.isActive = input.isActive;
     if (input.from || input.to) {
       where.AND = [
@@ -61,7 +74,7 @@ export class TimeBlocksService {
     return tb;
   }
 
-  async update(userId: string, id: string, data: any) {
+  async update(userId: string, id: string, data: TimeBlockUpdateData) {
     const existing = await this.getById(userId, id);
     const effectiveStart = data.startTime ? new Date(data.startTime) : existing.startTime;
     const effectiveEnd = data.endTime ? new Date(data.endTime) : existing.endTime;
@@ -78,7 +91,7 @@ export class TimeBlocksService {
     const res = await this.prisma.timeBlock.updateMany({ where: { id, userId }, data });
     if (res.count === 0) throw new ApiError('NOT_FOUND', 'Time block not found');
 
-    // If block is being disabled, immediately remove its future schedule entries
+    // Блок деактивируется — удаляем его будущие записи в расписании
     if (data.isActive === false) {
       await this.prisma.scheduleEntry.deleteMany({
         where: { userId, timeBlockId: id, startTime: { gte: new Date() } },
@@ -93,7 +106,7 @@ export class TimeBlocksService {
   async delete(userId: string, id: string) {
     const existing = await this.getById(userId, id);
 
-    // Remove future entries before deleting the block (FK sets null on delete, but rebuild needs to happen anyway)
+    // Удаляем будущие записи до удаления блока: FK обнулит ссылки, но перестройка расписания нужна в любом случае
     await this.prisma.scheduleEntry.deleteMany({
       where: { userId, timeBlockId: id, startTime: { gte: new Date() } },
     });

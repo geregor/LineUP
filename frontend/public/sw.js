@@ -1,4 +1,4 @@
-const CACHE = 'lineup-v3';
+const CACHE = 'lineup-v4';
 const OFFLINE = '/offline.html';
 
 self.addEventListener('install', (e) => {

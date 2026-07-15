@@ -12,7 +12,8 @@ export class LoggerMiddleware implements NestMiddleware {
     res.on('finish', () => {
       const duration = Date.now() - start;
       const { statusCode } = res;
-      const userId = (req as any).user?.sub ?? (req as any).user?.userId ?? null;
+      const authedReq = req as Request & { user?: { sub?: string; userId?: string } };
+      const userId = authedReq.user?.sub ?? authedReq.user?.userId ?? null;
       const isProd = process.env.NODE_ENV === 'production';
 
       if (isProd) {

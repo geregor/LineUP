@@ -165,10 +165,10 @@ export class GoogleCalendarService {
         method: 'POST',
       });
     } catch {
-      // Ignore revoke transport failures in MVP.
+      // Ошибки отзыва токена игнорируем — интеграция всё равно удаляется
     }
 
-    await this.stopWatch(userId).catch(() => {});
+    await this.stopWatch(userId).catch((err) => this.logger.warn(`[Watch] Failed to stop watch during disconnect for user ${userId}: ${String(err)}`));
 
     await this.prisma.googleIntegration.delete({ where: { userId } });
 
@@ -186,7 +186,7 @@ export class GoogleCalendarService {
     if (!integration?.isCalendarConnected) return;
 
     if (integration.watchChannelId && integration.watchResourceId) {
-      await this.stopWatch(userId).catch(() => {});
+      await this.stopWatch(userId).catch((err) => this.logger.warn(`[Watch] Failed to stop previous watch for user ${userId}: ${String(err)}`));
     }
 
     const accessToken = await this.ensureAccessToken(userId);
@@ -226,7 +226,7 @@ export class GoogleCalendarService {
         body: JSON.stringify({ id: integration.watchChannelId, resourceId: integration.watchResourceId }),
       });
     } catch {
-      // Ignore — channel may already be expired or deleted
+      // Канал мог уже истечь или быть удалён — ошибку игнорируем
     }
 
     await this.prisma.googleIntegration.update({
@@ -299,7 +299,7 @@ export class GoogleCalendarService {
         });
         deleted += 1;
       } catch {
-        // Ignore already-deleted events
+        // Событие уже удалено из Google Calendar — игнорируем
       }
     }
 
@@ -336,7 +336,7 @@ export class GoogleCalendarService {
     const timeZone = user?.timezone ?? 'Europe/Moscow';
     const currentTaskIds = new Set(scheduleEntries.map((e) => e.taskId).filter(Boolean) as string[]);
 
-    // Find tasks that had a Google event but are no longer in the schedule → delete them
+    // Задачи с googleEventId, которых больше нет в расписании — удаляем из Google Calendar
     const orphanedTasks = await this.prisma.task.findMany({
       where: { userId, googleEventId: { not: null }, googleImported: false, id: { notIn: [...currentTaskIds] } },
       select: { id: true, googleEventId: true },
@@ -353,7 +353,7 @@ export class GoogleCalendarService {
           method: 'DELETE',
         });
       } catch {
-        // Ignore already-deleted Google events
+        // Событие уже удалено из Google Calendar — игнорируем
       }
       taskGoogleEventUpdates.push({ id: orphan.id, googleEventId: null });
       deleted += 1;
@@ -446,7 +446,7 @@ export class GoogleCalendarService {
 
       const existingTask = tasksByGoogleEventId.get(event.id);
       if (existingTask && !existingTask.googleImported) {
-        // This event was created by LineUP sync — skip to avoid duplicating it
+        // Событие создано LineUP при синхронизации — пропускаем, чтобы не дублировать
         skippedLineupEvents += 1;
         continue;
       }

@@ -31,7 +31,7 @@ export function NotificationsProvider({ children }: PropsWithChildren) {
       if (!mountedRef.current) return;
       setNotifications(res.items);
       setUnreadCount(res.unreadCount);
-    }).catch(() => {});
+    }).catch((err) => console.warn('[Notifications] Failed to load:', err));
   }, [api]);
 
   useEffect(() => {
@@ -49,7 +49,7 @@ export function NotificationsProvider({ children }: PropsWithChildren) {
       if (!mountedRef.current) return;
       setNotifications((prev) => prev.filter((n) => n.id !== id));
       setUnreadCount((prev) => Math.max(0, prev - 1));
-    }).catch(() => {});
+    }).catch((err) => console.warn('[Notifications] Failed to mark read:', err));
   }, [api]);
 
   const markAllRead = useCallback(() => {
@@ -57,7 +57,7 @@ export function NotificationsProvider({ children }: PropsWithChildren) {
       if (!mountedRef.current) return;
       setNotifications([]);
       setUnreadCount(0);
-    }).catch(() => {});
+    }).catch((err) => console.warn('[Notifications] Failed to mark all read:', err));
   }, [api]);
 
   return (
