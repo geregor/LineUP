@@ -3,6 +3,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { TaskStatus, TimeBlockAvailabilityMode, TimeBlockType } from '@prisma/client';
 import { ScheduleService } from './schedule.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { normalizeIntervals, roundUpToSlot } from '../common/interval-utils';
 
 function buildTask(overrides: Partial<any> = {}) {
   return {
@@ -790,7 +791,7 @@ describe('ScheduleService', () => {
   });
 
   it('normalizeIntervals() merges overlaps', () => {
-    const intervals = (service as any).normalizeIntervals([
+    const intervals = normalizeIntervals([
       { start: new Date('2026-04-25T08:00:00Z'), end: new Date('2026-04-25T09:00:00Z') },
       { start: new Date('2026-04-25T08:30:00Z'), end: new Date('2026-04-25T10:00:00Z') },
     ]);
@@ -801,7 +802,7 @@ describe('ScheduleService', () => {
   });
 
   it('roundUpToSlot() rounds to next 15-minute slot', () => {
-    const rounded = (service as any).roundUpToSlot(new Date('2026-04-25T08:07:00Z'));
+    const rounded = roundUpToSlot(new Date('2026-04-25T08:07:00Z'));
     expect(rounded).toEqual(new Date('2026-04-25T08:15:00Z'));
   });
 

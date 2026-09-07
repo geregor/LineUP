@@ -31,8 +31,14 @@ frontend/tsconfig.tsbuildinfo
 .env
 .env.*
 !.env.example
+!.env.production.example
 .server.pid
 *.pid
+
+# Архивы дистрибутива (не должны попадать в историю)
+*.rar
+*.zip
+*.7z
 
 # Prisma artifacts
 backend/prisma/dev.db
