@@ -5,31 +5,41 @@ import path from 'path';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const out: Record<string, any> = { diag: 'v7-2026-12-09' };
+  const out: Record<string, any> = { diag: 'v8-2026-12-09' };
+  const appDir = path.join(process.cwd(), '.next', 'server', 'app');
 
+  // 1. Is the deployed root page.js the OLD code (server redirect) or NEW (client redirect)?
   try {
-    const txt = await fs.readFile(path.join(process.cwd(), '.next', 'server', 'chunks', '224.js'), 'utf8');
-    // Find the compiled html tag and dump surrounding region
-    const htmlIdx = txt.search(/jsx\w*\(["']html["']/);
-    out.htmlRegion = htmlIdx >= 0 ? txt.slice(Math.max(0, htmlIdx - 300), htmlIdx + 700) : 'NOT FOUND';
-    // Does 'body' appear anywhere as a tag?
-    out.bodyOccurrences = (txt.match(/["']body["']/g) || []).length;
-    out.bodyCtx = (() => { const i = txt.indexOf('"body"'); return i >= 0 ? txt.slice(Math.max(0,i-150), i+150) : 'no "body" string'; })();
-    // Find 'head' tag
-    out.headRegion = (() => { const i = txt.search(/jsx\w*\(["']head["']/); return i >= 0 ? txt.slice(Math.max(0,i-100), i+300) : 'no jsx("head"'; })();
-    // Find the module that contains the layout (search for the theme script function start)
-    const themeIdx = txt.indexOf('lineup_theme');
-    out.themeRegion = themeIdx >= 0 ? txt.slice(Math.max(0, themeIdx - 400), themeIdx + 200) : 'NOT FOUND';
-  } catch (e) { out.err = (e as Error).message; }
+    const txt = await fs.readFile(path.join(appDir, 'page.js'), 'utf8');
+    out.rootPage = {
+      size: txt.length,
+      hasServerRedirect: txt.includes('NEXT_REDIRECT') || /redirect\(["']/i.test(txt),
+      hasUseEffect: txt.includes('useEffect'),
+      hasDashboardRef: txt.includes('/app/dashboard'),
+      snippet: txt.slice(0, 300),
+    };
+  } catch (e) { out.rootPageErr = (e as Error).message; }
 
-  // required-server-files: appDir + files list
+  // 2. First bytes of prerendered html files
+  out.htmlStarts = {} as Record<string, string>;
+  for (const f of ['index.html', 'app.html', 'onboarding.html', '_not-found.html']) {
+    try {
+      const txt = await fs.readFile(path.join(appDir, f), 'utf8');
+      out.htmlStarts[f] = txt.slice(0, 120);
+    } catch { out.htmlStarts[f] = 'MISSING'; }
+  }
+
+  // 3. required-server-files.json files list
   try {
     const j = JSON.parse(await fs.readFile(path.join(process.cwd(), '.next', 'required-server-files.json'), 'utf8'));
-    out.rsfAppDir = j.appDir;
-    out.rsfRelativeAppDir = j.relativeAppDir;
-    out.rsfFilesCount = Array.isArray(j.files) ? j.files.length : 'not array';
-    out.rsfFilesSample = Array.isArray(j.files) ? j.files.filter((f: string) => f.includes('layout') || f.includes('224')).slice(0, 10) : null;
+    out.rsfFiles = j.files;
   } catch (e) { out.rsfErr = (e as Error).message; }
+
+  // 4. Does the login page.js exist and what's in it?
+  try {
+    const txt = await fs.readFile(path.join(appDir, 'login', 'page.js'), 'utf8');
+    out.loginPage = { size: txt.length, snippet: txt.slice(0, 200) };
+  } catch (e) { out.loginPageErr = (e as Error).message; }
 
   return Response.json(out);
 }
