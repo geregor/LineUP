@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { promises as fs } from 'fs';
 import path from 'path';
 
@@ -5,25 +6,18 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const appDir = path.join(process.cwd(), '.next', 'server', 'app');
-  const out: Record<string, unknown> = { diag: 'v3-2026-12-09' };
+  const out: Record<string, any> = { diag: 'v3-2026-12-09' };
 
-  // Top-level files in .next/server/app with sizes
+  // Top-level files in .next/server/app
   try {
     const entries = await fs.readdir(appDir, { withFileTypes: true });
-    out.topLevel = entries
-      .filter(e => e.isFile())
-      .map(e => e.name)
-      .sort();
+    out.topLevelJs = entries.filter(e => e.isFile() && e.name.endsWith('.js')).map(e => e.name).sort();
     out.hasLayoutJs = entries.some(e => e.name === 'layout.js');
-  } catch (e) { out.topLevel = 'ERR: ' + (e as Error).message; }
+  } catch (e) { out.topLevelErr = (e as Error).message; }
 
-  // Try to read compiled root layout from every plausible location
-  const layoutCandidates = [
-    '.next/server/app/layout.js',
-    '.next/server/chunks/app/layout.js',
-  ];
-  out.layoutCandidates = {};
-  for (const c of layoutCandidates) {
+  // Compiled root layout candidates
+  out.layoutCandidates = {} as Record<string, any>;
+  for (const c of ['.next/server/app/layout.js', '.next/server/chunks/app/layout.js']) {
     try {
       const txt = await fs.readFile(path.join(process.cwd(), c), 'utf8');
       out.layoutCandidates[c] = {
@@ -31,15 +25,14 @@ export async function GET() {
         hasHtml: /["']html["']/.test(txt),
         hasBody: /["']body["']/.test(txt),
         hasHead: /["']head["']/.test(txt),
-        head400: txt.slice(0, 400),
+        head300: txt.slice(0, 300),
       };
     } catch { out.layoutCandidates[c] = 'MISSING'; }
   }
 
-  // Prerendered HTML files: do they have opening tags?
-  const htmlFiles = ['index.html', 'onboarding.html', 'app.html', '_not-found.html', 'login.html'];
-  out.prerendered = {};
-  for (const f of htmlFiles) {
+  // Prerendered HTML files: opening tags present?
+  out.prerendered = {} as Record<string, any>;
+  for (const f of ['index.html', 'onboarding.html', 'app.html', '_not-found.html', 'login.html']) {
     try {
       const txt = await fs.readFile(path.join(appDir, f), 'utf8');
       out.prerendered[f] = {
@@ -53,7 +46,7 @@ export async function GET() {
     } catch { out.prerendered[f] = 'MISSING'; }
   }
 
-  // Full self-fetch HTML for structural analysis
+  // Full self-fetch HTML
   try {
     const port = process.env.PORT ?? '3000';
     const r = await fetch(`http://127.0.0.1:${port}/login?selfdiag=${Date.now()}`);
