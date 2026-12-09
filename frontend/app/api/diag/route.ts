@@ -5,8 +5,17 @@ import path from 'path';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const out: Record<string, any> = { diag: 'v8-2026-12-09' };
+  const out: Record<string, any> = { diag: 'v9-2026-12-09', nodeVersion: process.version };
   const appDir = path.join(process.cwd(), '.next', 'server', 'app');
+
+  // Build freshness: mtime of BUILD_ID and server.js
+  try {
+    const st = await fs.stat(path.join(process.cwd(), '.next', 'BUILD_ID'));
+    out.buildIdMtime = st.mtime.toISOString();
+  } catch (e) { out.buildIdStatErr = (e as Error).message; }
+  try {
+    out.buildId = (await fs.readFile(path.join(process.cwd(), '.next', 'BUILD_ID'), 'utf8')).trim();
+  } catch (e) { out.buildIdErr = (e as Error).message; }
 
   // 1. Is the deployed root page.js the OLD code (server redirect) or NEW (client redirect)?
   try {
