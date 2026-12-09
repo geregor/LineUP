@@ -1,5 +1,5 @@
-import { AuthLightTheme } from '@/components/auth/AuthLightTheme';
+export const dynamic = 'force-dynamic';
 
-export default function ResetPasswordLayout({ children }: { children: React.ReactNode }) {
-  return <AuthLightTheme>{children}</AuthLightTheme>;
+export default function ResetLayout({ children }: { children: React.ReactNode }) {
+  return children;
 }
