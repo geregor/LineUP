@@ -10,16 +10,17 @@ COPY . .
 # NEXT_PUBLIC_* переменные подставляются Next.js на этапе сборки и попадают
 # прямо в клиентский бандл. Передавать их через runtime environment бесполезно —
 # они должны прийти как build-args, иначе в бандл уйдут значения по умолчанию.
-ARG NEXT_PUBLIC_API_BASE_URL
-ARG NEXT_PUBLIC_GOOGLE_CLIENT_ID
-ARG NEXT_PUBLIC_SENTRY_DSN
+# Значения по умолчанию = прод-URL. Render/CI могут переопределить build-arg'ами,
+# но без них сборка больше не падает (именно из-за отсутствия arg'ов Render
+# держал старый образ: без шрифтов, темы и с пустой формой логина).
+ARG NEXT_PUBLIC_API_BASE_URL=https://lineup-backend-xb5f.onrender.com/api/v1
+ARG NEXT_PUBLIC_GOOGLE_CLIENT_ID=
+ARG NEXT_PUBLIC_SENTRY_DSN=
 ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL
 ENV NEXT_PUBLIC_GOOGLE_CLIENT_ID=$NEXT_PUBLIC_GOOGLE_CLIENT_ID
 ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN test -n "$NEXT_PUBLIC_API_BASE_URL" || \
-      (echo "ERROR: build-arg NEXT_PUBLIC_API_BASE_URL is required" && exit 1)
 RUN npm run build
 
 FROM node:20-alpine AS runner
