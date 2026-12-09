@@ -4,55 +4,53 @@ import path from 'path';
 
 export const dynamic = 'force-dynamic';
 
+// Recursively find files containing a marker string (excluding the diag route itself)
+async function grepDir(dir: string, marker: string, depth = 0, limit = 20): Promise<string[]> {
+  if (depth > 6) return [];
+  const out: string[] = [];
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const en of entries) {
+    const full = path.join(dir, en.name);
+    if (en.isFile() && en.name.endsWith('.js') && !full.includes('api/diag')) {
+      const txt = await fs.readFile(full, 'utf8').catch(() => '');
+      if (txt.includes(marker)) out.push(full.replace(process.cwd(), '') + ' (' + txt.length + 'b)');
+      if (out.length >= limit) return out;
+    } else if (en.isDirectory()) {
+      const r = await grepDir(full, marker, depth + 1, limit);
+      out.push(...r);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
+
 export async function GET() {
-  const appDir = path.join(process.cwd(), '.next', 'server', 'app');
-  const out: Record<string, any> = { diag: 'v3-2026-12-09' };
+  const serverDir = path.join(process.cwd(), '.next', 'server');
+  const out: Record<string, any> = { diag: 'v4-2026-12-09' };
 
-  // Top-level files in .next/server/app
+  // Where is the theme script compiled?
+  out.themeScriptFiles = await grepDir(serverDir, 'lineup_theme:');
+  // Where is the montserrat font variable compiled?
+  out.montserratFiles = await grepDir(serverDir, '--font-montserrat');
+  // Where is the root metadata compiled?
+  out.rootMetaFiles = await grepDir(serverDir, 'умный планировщик задач');
+
+  // Client reference manifest: what does the root layout map to?
   try {
-    const entries = await fs.readdir(appDir, { withFileTypes: true });
-    out.topLevelJs = entries.filter(e => e.isFile() && e.name.endsWith('.js')).map(e => e.name).sort();
-    out.hasLayoutJs = entries.some(e => e.name === 'layout.js');
-  } catch (e) { out.topLevelErr = (e as Error).message; }
+    const manifestPath = path.join(process.cwd(), '.next', 'server', 'app', 'page_client-reference-manifest.js');
+    const txt = await fs.readFile(manifestPath, 'utf8');
+    // find root layout entry
+    const rootIdx = txt.indexOf('"rootLayoutMainFiles"');
+    out.manifestRootLayout = rootIdx >= 0 ? txt.slice(rootIdx, rootIdx + 300) : 'rootLayoutMainFiles NOT FOUND';
+    const allIdx = txt.indexOf('"*":{"pages"');
+    out.manifestSnippet = txt.slice(0, 200);
+  } catch (e) { out.manifestErr = (e as Error).message; }
 
-  // Compiled root layout candidates
-  out.layoutCandidates = {} as Record<string, any>;
-  for (const c of ['.next/server/app/layout.js', '.next/server/chunks/app/layout.js']) {
-    try {
-      const txt = await fs.readFile(path.join(process.cwd(), c), 'utf8');
-      out.layoutCandidates[c] = {
-        size: txt.length,
-        hasHtml: /["']html["']/.test(txt),
-        hasBody: /["']body["']/.test(txt),
-        hasHead: /["']head["']/.test(txt),
-        head300: txt.slice(0, 300),
-      };
-    } catch { out.layoutCandidates[c] = 'MISSING'; }
-  }
-
-  // Prerendered HTML files: opening tags present?
-  out.prerendered = {} as Record<string, any>;
-  for (const f of ['index.html', 'onboarding.html', 'app.html', '_not-found.html', 'login.html']) {
-    try {
-      const txt = await fs.readFile(path.join(appDir, f), 'utf8');
-      out.prerendered[f] = {
-        size: txt.length,
-        hasDoctype: txt.includes('<!DOCTYPE'),
-        hasHtml: txt.includes('<html'),
-        hasHead: txt.includes('<head'),
-        hasBody: txt.includes('<body'),
-        hasTheme: txt.includes('lineup_theme'),
-      };
-    } catch { out.prerendered[f] = 'MISSING'; }
-  }
-
-  // Full self-fetch HTML
+  // List .next/server/app/*.js and chunks count
   try {
-    const port = process.env.PORT ?? '3000';
-    const r = await fetch(`http://127.0.0.1:${port}/login?selfdiag=${Date.now()}`);
-    const html = await r.text();
-    out.selfFetchFull = html;
-  } catch (e) { out.selfFetchFull = 'ERR: ' + (e as Error).message; }
+    const appFiles = await fs.readdir(serverDir);
+    out.serverDirs = appFiles;
+  } catch (e) { out.serverDirsErr = (e as Error).message; }
 
   return Response.json(out);
 }
