@@ -5,36 +5,53 @@ import path from 'path';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const out: Record<string, any> = { diag: 'v5-2026-12-09' };
+  const out: Record<string, any> = { diag: 'v6-2026-12-09' };
+  const serverDir = path.join(process.cwd(), '.next', 'server');
 
-  // app-paths-manifest: which files does Next use for each route?
+  // 1. What is chunks/224.js? (first 800 chars)
   try {
-    const txt = await fs.readFile(path.join(process.cwd(), '.next', 'server', 'app-paths-manifest.json'), 'utf8');
-    out.appPathsManifest = JSON.parse(txt);
-  } catch (e) { out.appPathsErr = (e as Error).message; }
+    const txt = await fs.readFile(path.join(serverDir, 'chunks', '224.js'), 'utf8');
+    out.chunk224Start = txt.slice(0, 800);
+    out.chunk224HasHtmlJsx = /jsx\(["']html["']|_jsx\(["']html["']|createElement\(["']html["']/.test(txt);
+    out.chunk224HasBodyJsx = /jsx\(["']body["']|_jsx\(["']body["']/.test(txt);
+    out.chunk224Len = txt.length;
+  } catch (e) { out.chunk224Err = (e as Error).message; }
 
-  // Build manifest (lists all build artifacts)
-  try {
-    const txt = await fs.readFile(path.join(process.cwd(), '.next', 'BUILD_MANIFEST'), 'utf8');
-    const bm = JSON.parse(txt);
-    out.buildManifestKeys = Object.keys(bm);
-    // root layout related
-    out.rootPages = bm['/page'] || null;
-  } catch (e) { out.bmErr = (e as Error).message; }
-
-  // Check if the compiled root layout file referenced by manifest exists
-  try {
-    const manifest = JSON.parse(await fs.readFile(path.join(process.cwd(), '.next', 'server', 'app-paths-manifest.json'), 'utf8'));
-    out.fileChecks = {};
-    for (const [route, files] of Object.entries(manifest)) {
-      const checks: Record<string, boolean> = {};
-      for (const f of files as string[]) {
-        const full = path.join(process.cwd(), '.next', 'server', f);
-        checks[f] = await fs.stat(full).then(() => true).catch(() => false);
+  // 2. Search ALL server chunks for compiled html/body JSX
+  async function grepDir(dir: string, re: RegExp, depth = 0): Promise<string[]> {
+    if (depth > 6) return [];
+    const res: string[] = [];
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const en of entries) {
+      const full = path.join(dir, en.name);
+      if (en.isFile() && en.name.endsWith('.js')) {
+        const txt = await fs.readFile(full, 'utf8').catch(() => '');
+        if (re.test(txt)) res.push(en.name + ' (' + txt.length + 'b)');
+      } else if (en.isDirectory()) {
+        res.push(...await grepDir(full, re, depth + 1));
       }
-      out.fileChecks[route] = checks;
     }
-  } catch (e) { out.fileChecksErr = (e as Error).message; }
+    return res;
+  }
+  out.htmlJsxIn = await grepDir(serverDir, /jsx\w*\(["']html["']/);
+  out.bodyJsxIn = await grepDir(serverDir, /jsx\w*\(["']body["']/);
+  out.langRuIn = await grepDir(serverDir, /lang:\s*["']ru["']/);
+
+  // 3. required-server-files.json present?
+  try {
+    const txt = await fs.readFile(path.join(process.cwd(), '.next', 'required-server-files.json'), 'utf8');
+    out.requiredServerFilesLen = txt.length;
+    const j = JSON.parse(txt);
+    out.rsfKeys = Object.keys(j);
+    out.rsfVersion = j.version;
+  } catch (e) { out.rsfErr = (e as Error).message; }
+
+  // 4. RSC manifest ssrModuleMapping for root
+  try {
+    const txt = await fs.readFile(path.join(serverDir, 'app', 'page_client-reference-manifest.js'), 'utf8');
+    const m = txt.match(/__RSC_MANIFEST\["\/page"\]=(\{.*?\});/s);
+    out.rscRootMapping = m ? m[1].slice(0, 600) : 'pattern not found';
+  } catch (e) { out.rscErr = (e as Error).message; }
 
   return Response.json(out);
 }
