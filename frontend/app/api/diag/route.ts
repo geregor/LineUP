@@ -4,53 +4,37 @@ import path from 'path';
 
 export const dynamic = 'force-dynamic';
 
-// Recursively find files containing a marker string (excluding the diag route itself)
-async function grepDir(dir: string, marker: string, depth = 0, limit = 20): Promise<string[]> {
-  if (depth > 6) return [];
-  const out: string[] = [];
-  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
-  for (const en of entries) {
-    const full = path.join(dir, en.name);
-    if (en.isFile() && en.name.endsWith('.js') && !full.includes('api/diag')) {
-      const txt = await fs.readFile(full, 'utf8').catch(() => '');
-      if (txt.includes(marker)) out.push(full.replace(process.cwd(), '') + ' (' + txt.length + 'b)');
-      if (out.length >= limit) return out;
-    } else if (en.isDirectory()) {
-      const r = await grepDir(full, marker, depth + 1, limit);
-      out.push(...r);
-      if (out.length >= limit) return out;
-    }
-  }
-  return out;
-}
-
 export async function GET() {
-  const serverDir = path.join(process.cwd(), '.next', 'server');
-  const out: Record<string, any> = { diag: 'v4-2026-12-09' };
+  const out: Record<string, any> = { diag: 'v5-2026-12-09' };
 
-  // Where is the theme script compiled?
-  out.themeScriptFiles = await grepDir(serverDir, 'lineup_theme:');
-  // Where is the montserrat font variable compiled?
-  out.montserratFiles = await grepDir(serverDir, '--font-montserrat');
-  // Where is the root metadata compiled?
-  out.rootMetaFiles = await grepDir(serverDir, 'умный планировщик задач');
-
-  // Client reference manifest: what does the root layout map to?
+  // app-paths-manifest: which files does Next use for each route?
   try {
-    const manifestPath = path.join(process.cwd(), '.next', 'server', 'app', 'page_client-reference-manifest.js');
-    const txt = await fs.readFile(manifestPath, 'utf8');
-    // find root layout entry
-    const rootIdx = txt.indexOf('"rootLayoutMainFiles"');
-    out.manifestRootLayout = rootIdx >= 0 ? txt.slice(rootIdx, rootIdx + 300) : 'rootLayoutMainFiles NOT FOUND';
-    const allIdx = txt.indexOf('"*":{"pages"');
-    out.manifestSnippet = txt.slice(0, 200);
-  } catch (e) { out.manifestErr = (e as Error).message; }
+    const txt = await fs.readFile(path.join(process.cwd(), '.next', 'server', 'app-paths-manifest.json'), 'utf8');
+    out.appPathsManifest = JSON.parse(txt);
+  } catch (e) { out.appPathsErr = (e as Error).message; }
 
-  // List .next/server/app/*.js and chunks count
+  // Build manifest (lists all build artifacts)
   try {
-    const appFiles = await fs.readdir(serverDir);
-    out.serverDirs = appFiles;
-  } catch (e) { out.serverDirsErr = (e as Error).message; }
+    const txt = await fs.readFile(path.join(process.cwd(), '.next', 'BUILD_MANIFEST'), 'utf8');
+    const bm = JSON.parse(txt);
+    out.buildManifestKeys = Object.keys(bm);
+    // root layout related
+    out.rootPages = bm['/page'] || null;
+  } catch (e) { out.bmErr = (e as Error).message; }
+
+  // Check if the compiled root layout file referenced by manifest exists
+  try {
+    const manifest = JSON.parse(await fs.readFile(path.join(process.cwd(), '.next', 'server', 'app-paths-manifest.json'), 'utf8'));
+    out.fileChecks = {};
+    for (const [route, files] of Object.entries(manifest)) {
+      const checks: Record<string, boolean> = {};
+      for (const f of files as string[]) {
+        const full = path.join(process.cwd(), '.next', 'server', f);
+        checks[f] = await fs.stat(full).then(() => true).catch(() => false);
+      }
+      out.fileChecks[route] = checks;
+    }
+  } catch (e) { out.fileChecksErr = (e as Error).message; }
 
   return Response.json(out);
 }
