@@ -55,11 +55,12 @@ app.prepare().then(() => {
       return;
     }
     // Перехватываем только HTML-документы, статику и API не трогаем.
-    const acceptsHtml = (req.headers.accept || '').includes('text/html');
+    const acceptsHtml = (req.headers.accept || '').includes('text/html') || (req.headers.accept || '').includes('*/*');
     if (!acceptsHtml || req.url.startsWith('/_next/') || req.url.startsWith('/api/')) {
       handle(req, res, parse(req.url, true));
       return;
     }
+    res.setHeader('x-lineup-server', 'custom-2');
 
     const chunks = [];
     const origWrite = res.write.bind(res);
@@ -70,8 +71,9 @@ app.prepare().then(() => {
     };
     res.end = (chunk, ...rest) => {
       if (chunk) chunks.push(Buffer.from(chunk));
-      const raw = Buffer.concat(chunks).toString('utf8');
-      const fixed = fixFragment(raw);
+      const ct = String(res.getHeader('content-type') || '');
+      const raw = ct.includes('text/html') ? Buffer.concat(chunks).toString('utf8') : Buffer.concat(chunks).toString('utf8');
+      const fixed = ct.includes('text/html') ? fixFragment(raw) : raw;
       if (fixed !== raw && res.getHeader('content-length')) {
         res.setHeader('content-length', Buffer.byteLength(fixed));
       }
