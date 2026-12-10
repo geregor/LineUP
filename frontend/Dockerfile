@@ -35,6 +35,8 @@ RUN addgroup -g 1001 -S nodejs && adduser -u 1001 -S nextjs -G nodejs
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+# Кастомный сервер: чинит HTML-фрагменты и редирект корня на уровне рантайма.
+COPY --chown=nextjs:nodejs server.custom.js ./server.js
 
 USER nextjs
 EXPOSE 3000

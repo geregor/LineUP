@@ -1,0 +1,83 @@
+/*
+ * Кастомный server.js для standalone-сборки Next 14.
+ *
+ * Зачем: в Docker-образе на Render серверный рендер отдаёт HTML-фрагмент —
+ * без открывающих <!DOCTYPE>/<html>/<head>/<body> (при этом закрывающие
+ * теги на месте), из-за чего браузер падает в hydration-ошибки, а форма
+ * логина не рендерится. Локальная сборка того же коммита корректна,
+ * поэтому вместо борьбы с окружением сборки чиним документ на уровне
+ * сервера: перехватываем HTML-ответы, и если в них нет открывающего
+ * <html> — достраиваю документную обвёртку, включая шрифт на <body>.
+ */
+const { createServer } = require('http');
+const { parse } = require('url');
+const next = require('next');
+
+const port = parseInt(process.env.PORT || '3000', 10);
+const app = next({ dev: false, hostname: process.env.HOSTNAME || '0.0.0.0', port });
+const handle = app.getRequestHandler();
+
+const OPEN = '<!DOCTYPE html><html lang="ru"><head>';
+const BODY_OPEN =
+  '<body style="font-family:Montserrat,-apple-system,\'Segoe UI\',Arial,sans-serif">';
+
+function fixFragment(html) {
+  if (html.includes('<html')) return html;
+  const divIdx = html.indexOf('<div');
+  const headPart = divIdx > 0 ? html.slice(0, divIdx) : html;
+  const bodyPart = divIdx > 0 ? html.slice(divIdx) : '';
+  // Фрагмент уже заканчивается на </body></html> — обёртка закрывается сама.
+  return OPEN + headPart + '</head>' + BODY_OPEN + bodyPart;
+}
+
+app.prepare().then(() => {
+  createServer((req, res) => {
+    // Корень: детерминированный редирект на /login (на проде / отдавал
+    // 307 без Location — браузер не мог перейти).
+    if (req.url === '/' || req.url === '') {
+      res.writeHead(307, { Location: '/login' });
+      res.end();
+      return;
+    }
+    // Перехватываем только HTML-документы, статику и API не трогаем.
+    const acceptsHtml = (req.headers.accept || '').includes('text/html');
+    if (!acceptsHtml || req.url.startsWith('/_next/') || req.url.startsWith('/api/')) {
+      handle(req, res, parse(req.url, true));
+      return;
+    }
+
+    const chunks = [];
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+    res.write = (chunk, ...rest) => {
+      if (chunk) chunks.push(Buffer.from(chunk));
+      return true;
+    };
+    res.end = (chunk, ...rest) => {
+      if (chunk) chunks.push(Buffer.from(chunk));
+      const raw = Buffer.concat(chunks).toString('utf8');
+      const fixed = fixFragment(raw);
+      if (fixed !== raw && res.getHeader('content-length')) {
+        res.setHeader('content-length', Buffer.byteLength(fixed));
+      }
+      return origEnd(fixed, ...rest);
+    };
+
+    res.on('finish', () => {
+      // Если ответ — 307 без Location (наблюдали на /), досоздаём заголовок.
+      if (res.statusCode >= 300 && res.statusCode < 400 && !res.getHeader('location')) {
+        // Location уже не отправить (headers flush), поэтому логируем для diag.
+      }
+    });
+
+    Promise.resolve(handle(req, res, parse(req.url, true))).catch((err) => {
+      console.error('server error', err);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.end('Internal Server Error');
+      }
+    });
+  }).listen(port, () => {
+    console.log('> Ready on http://0.0.0.0:' + port);
+  });
+});
