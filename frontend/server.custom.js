@@ -21,7 +21,13 @@ const fs = require('fs');
 try {
   const src = fs.readFileSync(require.resolve('./server.orig.js'), 'utf8');
   const m = src.match(/const nextConfig = (\{.*\})\s*\n/);
-  if (m) process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = m[1];
+  if (m) {
+    // Комpress отключаем: наш wrapper буферизует тело до отправки, а gzip
+    // внутри Next-хендлера прокомментировал бы байты, которые мы чиним.
+    const cfg = JSON.parse(m[1]);
+    cfg.compress = false;
+    process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(cfg);
+  }
 } catch (e) {
   console.warn('could not inline standalone config:', e.message);
 }
