@@ -31,6 +31,14 @@ function fmtDateTime(iso: string | null) {
   return new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
+const SNAPSHOT_LABELS: Record<string, string> = {
+  dashboard_manual_snapshot: 'Ручное сохранение',
+};
+
+function describeSnapshot(action: string) {
+  return SNAPSHOT_LABELS[action] ?? action;
+}
+
 function startOfWeek(d: Date) {
   const day = d.getDay();
   const diff = day === 0 ? -6 : 1 - day;
@@ -585,6 +593,19 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleRestoreSpecificSnapshot(id: string) {
+    setRestoringSnapshot(true); setRebuildMsg(null);
+    try {
+      const restored = await useCase.restoreSnapshot(id);
+      setRebuildMsg(`Восстановлена версия: ${restored.restoredEntries} элементов`);
+      await refreshDashboard();
+    } catch {
+      setRebuildMsg('Ошибка восстановления версии');
+    } finally {
+      setRestoringSnapshot(false);
+    }
+  }
+
   async function handleSyncGoogleCalendar() {
     setSyncingCalendar(true); setRebuildMsg(null);
     try {
@@ -796,6 +817,35 @@ export default function DashboardPage() {
                 </div>
                 <button className={styles.applyRecommendationBtn} onClick={() => void handleApplyRecommendation(item.id)} disabled={applyingRecommendationId === item.id}>
                   {applyingRecommendationId === item.id ? 'Применяем…' : 'Применить'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className={styles.recommendationPanel}>
+        <div className={styles.panelHeader}>
+          <div>
+            <div className={styles.panelTitle}>Сохранённые версии расписания</div>
+            <div className={styles.panelSub}>Откат к любому сохранённому состоянию расписания</div>
+          </div>
+          <span className={styles.versionsCount}>{snapshots.length}</span>
+        </div>
+        {snapshots.length === 0 ? (
+          <div className={styles.emptyPanel}>Версий пока нет. Нажми «Сохранить версию», чтобы зафиксировать текущее расписание и иметь точку отката.</div>
+        ) : (
+          <div className={styles.versionsList}>
+            {snapshots.slice(0, 6).map((s) => (
+              <div key={s.id} className={styles.versionsItem}>
+                <div className={styles.versionsBody}>
+                  <div className={styles.versionsName}>{describeSnapshot(s.createdByAction)}</div>
+                  <div className={styles.versionsMeta}>
+                    {new Date(s.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · {s.itemsCount} элементов
+                  </div>
+                </div>
+                <button className={styles.applyRecommendationBtn} onClick={() => void handleRestoreSpecificSnapshot(s.id)} disabled={restoringSnapshot}>
+                  {restoringSnapshot ? 'Восстанавливаем…' : 'Восстановить'}
                 </button>
               </div>
             ))}

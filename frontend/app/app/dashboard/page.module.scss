@@ -312,6 +312,52 @@
   }
 }
 
+.versionsCount {
+  min-width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--primary-tint);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.versionsList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.versionsItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+}
+
+.versionsBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.versionsName {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.versionsMeta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-sec);
+}
+
 /* ── Summary ── */
 .summaryRow {
   display: grid;
